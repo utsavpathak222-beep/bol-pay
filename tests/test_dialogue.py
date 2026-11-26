@@ -102,3 +102,29 @@ def test_pin_event_ignored_outside_pin_step():
     n = len(s.txns)
     s.handle({"type": "pin_ok"})
     assert len(s.txns) == n
+
+
+def test_alternatives_rescue_a_misheard_choice():
+    s = Session()
+    say(s, "Pay Sharma General Store 250")
+    r = s.handle({"type": "utterance", "text": "go", "alternatives": ["two"]})
+    assert r["state"] == "confirm" and "Pooja Sharma" in r["reply"]
+
+
+def test_to_counts_as_two_when_choosing():
+    s = Session()
+    say(s, "Pay Sharma General Store 250")
+    assert "Pooja Sharma" in say(s, "to")["reply"]
+
+
+def test_spaced_alias_matches():
+    s = Session()
+    r = say(s, "दूध वाला को ढाई सौ रुपये भेजो")
+    assert r["state"] == "confirm" and "Mohan Gupta" in r["reply"]
+
+
+def test_silence_keeps_the_open_card():
+    s = Session()
+    say(s, "Pay Sharma General Store 250")
+    r = s.handle({"type": "no_speech"})
+    assert r["card"]["type"] == "choose" and s.state == "choose"

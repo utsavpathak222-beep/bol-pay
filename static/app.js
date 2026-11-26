@@ -66,56 +66,83 @@
   function speakOut(text, lang, slow, after) {
     if (!synth || !text) { after && after(); return; }
     synth.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang === "hi" ? "hi-IN" : "en-IN";
-    const v = pickVoice(lang); if (v) u.voice = v;
-    u.rate = slow ? 0.72 : 0.95;
-    let done = false;
-    const finish = () => { if (done) return; done = true; speaking = false; updateButton(); after && after(); };
-    // Some browsers drop onend for long replies; fall back to a timer sized to the text.
-    const guard = setTimeout(finish, 1500 + text.length * (slow ? 110 : 80));
-    u.onend = () => { clearTimeout(guard); finish(); };
-    u.onerror = () => { clearTimeout(guard); finish(); };
+    // Chrome cuts off long utterances (~15 s) and then never fires onend, so speak sentence by sentence.
+    const parts = text.match(/[^.?!।]+[.?!।]?/g)?.map((x) => x.trim()).filter(Boolean) || [text];
+    const v = pickVoice(lang);
+    let done = false, guard = null;
+    const finish = () => {
+      if (done) return; done = true; clearTimeout(guard); speaking = false; updateButton();
+      if (after) setTimeout(after, 350);   // a short gap so the mic does not catch the end of our own voice
+    };
+    const sayPart = (i) => {
+      if (done) return;
+      if (i >= parts.length) { finish(); return; }
+      const u = new SpeechSynthesisUtterance(parts[i]);
+      u.lang = lang === "hi" ? "hi-IN" : "en-IN";
+      if (v) u.voice = v;
+      u.rate = slow ? 0.72 : 0.95;
+      clearTimeout(guard);
+      guard = setTimeout(() => sayPart(i + 1), 2500 + parts[i].length * (slow ? 140 : 100));
+      u.onend = () => sayPart(i + 1);
+      u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") sayPart(i + 1); };
+      synth.speak(u);
+    };
     speaking = true; updateButton();
-    synth.speak(u);
+    stopSpeaking = () => { done = true; clearTimeout(guard); synth.cancel(); speaking = false; updateButton(); };
+    sayPart(0);
   }
+  let stopSpeaking = () => {};
 
   // ---------- speech in ----------
   function listen() {
     if (!Recognition) { el.input.focus(); return; }
     if (listening) return;
-    if (synth) synth.cancel();
-    speaking = false;
+    stopSpeaking();
     recog = new Recognition();
-    recog.lang = recogLang; recog.interimResults = true; recog.maxAlternatives = 1; recog.continuous = false;
+    recog.lang = recogLang; recog.interimResults = true; recog.maxAlternatives = 3; recog.continuous = false;
     gotResult = false;
-    recog.onresult = (e) => {
-      let text = "", final = false, conf = 1;
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        text += e.results[i][0].transcript;
-        if (e.results[i].isFinal) { final = true; conf = e.results[i][0].confidence || 1; }
-      }
-      el.heard.textContent = text;
-      clearTimeout(silenceTimer);
-      if (final) { gotResult = true; stopListening(); send({ type: "utterance", text, confidence: conf }); }
+    let spoke = false, heardSoFar = null;
+    const submit = (text, alts, conf) => {
+      if (gotResult || !text) return;
+      gotResult = true; stopListening();
+      send({ type: "utterance", text, alternatives: alts, confidence: conf });
     };
+    recog.onresult = (e) => {
+      // Rebuild from all results: Chrome sometimes ends a session without ever marking a result final,
+      // so we keep the latest text and submit it on end instead of treating it as silence.
+      const res = Array.from(e.results);
+      const text = res.map((r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+      const lastRes = res[res.length - 1];
+      heardSoFar = { text, alts: Array.from(lastRes).slice(1).map((a) => a.transcript.trim()).filter(Boolean),
+        conf: lastRes[0].confidence || 0 };
+      el.heard.textContent = text;
+      if (res.every((r) => r.isFinal)) submit(text, heardSoFar.alts, heardSoFar.conf || 1);
+    };
+    recog.onspeechstart = () => { spoke = true; clearTimeout(silenceTimer); hardStop = setTimeout(() => recog && recog.stop(), 12000); };
     recog.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        el.mic.textContent = "Microphone permission is off. Allow it in the browser, or use Type instead.";
-        gotResult = true; announce(el.mic.textContent);
-      }
+      const msg = {
+        "not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
+        "service-not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
+        "audio-capture": "No microphone found. Plug one in, or use Type instead.",
+        "network": "Voice recognition needs the internet. Check the connection and press Speak again.",
+      }[e.error];
+      if (msg) { gotResult = true; el.mic.textContent = msg; speakOut(msg, "en", false); }
+      // "no-speech" and "aborted" fall through to onend, which reports silence once.
     };
     recog.onend = () => {
+      if (!gotResult && heardSoFar && heardSoFar.text) { submit(heardSoFar.text, heardSoFar.alts, heardSoFar.conf); return; }
       const heardNothing = listening && !gotResult;
-      listening = false; updateButton(); clearTimeout(silenceTimer);
+      listening = false; updateButton(); clearTimeout(silenceTimer); clearTimeout(hardStop);
       if (heardNothing) { cue.stop(); send({ type: "no_speech" }); }
     };
     try { recog.start(); } catch { return; }
     listening = true; updateButton(); cue.listen();
     el.heard.textContent = "…";
-    // Spec: nothing heard in 5 seconds counts as silence.
-    silenceTimer = setTimeout(() => { if (listening && recog) recog.stop(); }, 5500);
+    // Nothing heard for 8 seconds after the mic opens counts as silence. (5 s cut off people who pause
+    // before speaking; 8 s is close to Chrome's own limit.)
+    recog.onaudiostart = () => { silenceTimer = setTimeout(() => { if (listening && !spoke && recog) recog.stop(); }, 8000); };
   }
+  let hardStop = null;
   function stopListening() {
     clearTimeout(silenceTimer);
     if (recog && listening) { listening = false; try { recog.stop(); } catch { /* already stopped */ } }
@@ -128,6 +155,8 @@
     el.speak.classList.toggle("speaking", speaking && !listening);
     el.label.textContent = listening ? "Listening…" : speaking ? "Tap to talk" : "Speak";
     el.speak.setAttribute("aria-label", listening ? "Listening. Tap to stop." : "Speak");
+    const cardSpeak = el.body.querySelector('[data-act="speak"]');
+    if (cardSpeak) cardSpeak.textContent = listening ? "Listening… tap to stop" : "Speak your answer";
   }
   function setBusy(b) { el.speak.classList.toggle("busy", b); }
   el.speak.addEventListener("click", () => {
@@ -157,8 +186,10 @@
 
   // ---------- cards ----------
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Cards cover the big Speak button, so each card that waits for an answer gets its own.
+  const speakBtn = () => (Recognition ? `<button class="btn btn-plain" data-act="speak">Speak your answer</button>` : "");
   function yesNo(yes = "Yes, pay", no = "No, cancel") {
-    return `<div class="actions"><button class="btn btn-yes" data-act="yes">${yes}</button>
+    return `<div class="actions">${speakBtn()}<button class="btn btn-yes" data-act="yes">${yes}</button>
       <button class="btn btn-no" data-act="no">${no}</button></div>`;
   }
 
@@ -182,7 +213,7 @@
       html = `<h2 id="sheet-title">Which one?</h2>` + card.options.map((o) =>
         `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><b>${esc(o.name)}</b>
           <span>${esc(o.area)} · ${esc(o.last)}</span></button>`).join("") +
-        `<div class="actions"><button class="btn btn-no" data-act="cancel">Cancel</button></div>`;
+        `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">Cancel</button></div>`;
     } else if (t === "pin") {
       html = pinHtml(card);
     } else if (t === "scan") {
@@ -220,6 +251,7 @@
     const act = b.dataset.act;
     if (act === "yes" || act === "no" || act === "cancel") { stopListening(); send({ type: act }); }
     else if (act === "close") { closeSheet(); el.speak.focus(); }
+    else if (act === "speak") { if (listening) { gotResult = true; stopListening(); } else listen(); }
     else if (act === "demo-scan") demoScan();
     else if (act === "camera") cameraScan();
   });

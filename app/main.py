@@ -1,6 +1,8 @@
 """Bol Pay API: the browser does speech in and out; this server runs the conversation."""
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -13,6 +15,8 @@ from .dialogue import Sessions
 STATIC = Path(__file__).resolve().parent.parent / "static"
 ALLOWED = {"start", "utterance", "no_speech", "yes", "no", "cancel", "choice", "pin_ok", "scanned",
            "check_pending", "settings"}
+
+log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Bol Pay", docs_url=None, redoc_url=None)
 sessions = Sessions()
@@ -39,7 +43,12 @@ async def turn(request: Request) -> JSONResponse:
     # The PIN is never sent here. Drop any field that looks like one, just in case.
     event.pop("pin", None)
     session = sessions.get(body.get("session"))
+    before = session.state
     out = session.handle(event)
+    # Demo-only log of what the browser heard and what Bol Pay replied (mock data; the PIN is never sent).
+    log.info("turn %s", json.dumps({"s": session.id[:6], "event": event.get("type"), "text": event.get("text"),
+                                    "conf": event.get("confidence"), "from": before, "to": out.get("state"),
+                                    "reply": (out.get("reply") or "")[:90]}, ensure_ascii=False))
     return JSONResponse({**out, "session": session.id, "history": session.history()})
 
 

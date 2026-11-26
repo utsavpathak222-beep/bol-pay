@@ -108,7 +108,9 @@ class Session:
             return {**self.last, "settings": {"simulate_drop": self.simulate_drop}}
         if kind == "no_speech":
             self.no_speech += 1
-            return self._out("no_speech_1" if self.no_speech == 1 else "no_speech_2", listen=self.no_speech == 1)
+            # Keep whatever card is on screen: the question it shows is still open.
+            return self._out("no_speech_1" if self.no_speech == 1 else "no_speech_2", listen=self.no_speech == 1,
+                             card=self.last.get("card"))
         if kind == "check_pending":
             return self._check_pending()
         if kind in ("yes", "no", "cancel"):            # on-screen buttons behave like the spoken word
@@ -120,8 +122,30 @@ class Session:
         if kind == "scanned" and self.state == "await_scan":
             return self._scanned(str(event.get("qr", "")))
         if kind == "utterance":
-            return self._utterance(str(event.get("text", "")))
+            alts = [str(a) for a in (event.get("alternatives") or [])[:3]]
+            return self._utterance(self._best_text(str(event.get("text", "")), alts))
         return dict(self.last) if self.last else self._out("ready")
+
+    def _best_text(self, text: str, alts: list[str]) -> str:
+        """Chrome gives up to 3 guesses. Use a later one only if the first is no use in this step,
+        e.g. "to" heard instead of "two" when choosing between two shops."""
+        def useful(t: str) -> bool:
+            p = parse(t)
+            if p.intents & {"cancel", "repeat"}:
+                return True
+            if self.state in ("confirm", "unusual", "did_you_mean"):
+                return bool(p.intents & {"yes", "no"})
+            if self.state == "choose":
+                return find_choice(p.tokens) is not None or pick_by_detail(t, self.draft.candidates) is not None
+            if self.state == "await_amount":
+                return p.amount is not None
+            if self.state == "ready":
+                return bool(p.intents - {"yes", "no"}) or p.amount is not None or bool(p.payee_query)
+            return True
+        for t in [text, *alts]:
+            if t.strip() and useful(t):
+                return t
+        return text
 
     def _utterance(self, text: str, button: str | None = None) -> dict:
         self.no_speech = 0

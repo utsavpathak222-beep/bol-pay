@@ -30,7 +30,7 @@ No keys are needed. Without a mic, open **Type instead**.
   where the browser supports barcode detection), then it reads out the registered name.
 - PIN keypad: the screen reader announces how many digits are entered, never which ones. The PIN never leaves the page.
 - "stop", "cancel" or "ruko" cancels at any step and confirms nothing was paid. "repeat" or "dobara bolo" repeats slowly.
-- Silence: after 5 seconds it asks again; after two misses it asks you to press and speak close to the phone.
+- Silence: after about 8 seconds it asks again; after two misses it asks you to press and speak close to the phone.
 - Network drop (Demo settings): the payment shows as pending, it says "Do not pay again", blocks a repeat
   payment to the same payee, and announces when it is confirmed.
 - "How much did I spend today?" and "What was my last payment?"

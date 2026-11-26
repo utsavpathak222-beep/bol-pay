@@ -23,7 +23,10 @@ def _score(query: str, name: str) -> tuple[float, bool]:
     q, n = f" {query} ", f" {name} "
     if n in q or (len(query) >= 3 and q in n):
         return 1.0, True
-    return SequenceMatcher(None, query, name).ratio(), False
+    if query.replace(" ", "") == name.replace(" ", ""):   # "doodh wala" vs "doodhwala"
+        return 1.0, True
+    return max(SequenceMatcher(None, query, name).ratio(),
+               SequenceMatcher(None, query.replace(" ", ""), name.replace(" ", "")).ratio()), False
 
 
 def match_payee(query: str, payees: list[dict]) -> Match:

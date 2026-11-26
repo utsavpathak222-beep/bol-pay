@@ -55,16 +55,16 @@ STOP_WORDS = CURRENCY | CONNECTORS | {
 INTENT_WORDS = {
     "cancel": {"stop", "cancel", "ruko", "rukiye", "ruk", "band", "रुको", "रुकिए", "रुक", "कैंसल", "बंद", "बस"},
     "repeat": {"repeat", "dobara", "dubara", "दोबारा", "pardon"},
-    "yes": {"yes", "yeah", "yep", "haan", "han", "haa", "ha", "hanji", "sure", "ok", "okay", "confirm",
-            "correct", "theek", "thik", "हाँ", "हां", "हा", "जी", "ठीक", "कन्फर्म", "सही"},
-    "no": {"no", "nope", "nahi", "nahin", "nai", "na", "mat", "wrong", "galat", "नहीं", "नही", "ना", "मत", "गलत"},
+    "yes": {"yes", "yeah", "yep", "yup", "ya", "yah", "yess", "haan", "han", "haa", "ha", "hanji", "haanji", "sure", "ok", "okay", "confirm", "done", "pay",
+            "correct", "theek", "thik", "हाँ", "हां", "हा", "जी", "ठीक", "कन्फर्म", "सही", "हांजी", "हाँजी", "यस", "ओके"},
+    "no": {"no", "nope", "nahi", "nahin", "nai", "na", "mat", "wrong", "galat", "नहीं", "नही", "ना", "मत", "गलत", "नो"},
     "scan": {"scan", "qr", "स्कैन", "क्यूआर", "क्यूआर"},
     "help": {"help", "madad", "मदद", "सहायता"},
 }
 CHOICE_WORDS = {
-    1: {"one", "1", "first", "ek", "pehla", "pehle", "pahla", "एक", "पहला", "पहले"},
-    2: {"two", "2", "second", "do", "doosra", "dusra", "doosre", "दो", "दूसरा", "दूसरे"},
-    3: {"three", "3", "third", "teen", "teesra", "tisra", "तीन", "तीसरा"},
+    1: {"one", "1", "1st", "first", "won", "van", "ek", "pehla", "pehle", "pahla", "pehli", "एक", "पहला", "पहले", "पहली", "वन"},
+    2: {"two", "2", "2nd", "second", "to", "too", "tu", "do", "doosra", "dusra", "doosre", "doosri", "दो", "दूसरा", "दूसरे", "दूसरी", "टू"},
+    3: {"three", "3", "3rd", "third", "tree", "free", "teen", "teesra", "tisra", "तीन", "तीसरा", "थ्री"},
 }
 HINDI_MARKERS = {"ko", "bhejo", "rupaye", "karo", "haan", "nahi", "kitna", "kitne", "aaj", "ruko", "dobara",
                  "bolo", "kharch", "kharcha", "pichla", "aakhri", "wala", "wale", "ki", "ka", "hai", "mujhe",
