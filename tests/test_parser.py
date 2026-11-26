@@ -1,7 +1,8 @@
 import pytest
 
 from app.matcher import match_payee
-from app.dialogue import load_mock
+import json
+from pathlib import Path
 from app.parser import amount_readback, number_to_words, parse
 
 
@@ -56,7 +57,7 @@ def test_readback():
     assert amount_readback(250) == "two hundred fifty, 2-5-0"
 
 
-PAYEES, _ = load_mock()
+PAYEES = json.loads((Path(__file__).parent.parent / "app" / "data" / "payees.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("query,kind,ids", [

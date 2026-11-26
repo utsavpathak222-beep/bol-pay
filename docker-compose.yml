@@ -4,12 +4,20 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Optional. Leave empty and the app runs on its built-in parser and shows "key not set".
+      # Both optional. Leave empty and the app runs on the browser's recogniser and its built-in parser,
+      # and shows "key not set".
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-latest}
+      BOLPAY_DB: /srv/data/bolpay.db
+    volumes:
+      - bolpay-data:/srv/data      # payees, payments and demo bank accounts survive restarts
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
       interval: 15s
       timeout: 3s
       retries: 3
     restart: unless-stopped
+
+volumes:
+  bolpay-data:

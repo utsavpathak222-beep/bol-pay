@@ -60,7 +60,11 @@ INTENT_WORDS = {
     "no": {"no", "nope", "nahi", "nahin", "nai", "na", "mat", "wrong", "galat", "नहीं", "नही", "ना", "मत", "गलत", "नो"},
     "scan": {"scan", "qr", "स्कैन", "क्यूआर", "क्यूआर"},
     "help": {"help", "madad", "मदद", "सहायता"},
+    "balance": {"balance", "बैलेंस", "बैलेन्स"},
 }
+UPI_HANDLES = {"okbank", "okaxis", "oksbi", "okhdfcbank", "okicici", "ybl", "ibl", "axl", "paytm", "upi", "apl",
+               "yapl", "sbi", "icici", "hdfcbank", "axisbank", "kotak", "pthdfc", "ptsbi", "ptyes", "ptaxis"}
+AT_WORDS = {"at", "@", "एट", "ऐट", "attherate", "the"}
 # Tiered so a clear word beats a sound-alike: "I won't pay the second one" is 2, not 1.
 CHOICE_TIERS = [
     {   # ordinals and Hindi forms: never anything else
@@ -93,6 +97,7 @@ class Parsed:
     amount: float | None = None
     payee_query: str = ""
     intents: set[str] = field(default_factory=set)
+    vpa: str = ""
 
 
 def normalize(text: str) -> str:
@@ -208,10 +213,40 @@ def find_intents(text: str, tokens: list[str]) -> set[str]:
     if ("today" in tokens or "aaj" in tokens or "आज" in tokens) and any(
             w in tokens for w in ("spend", "spent", "kharch", "kharcha", "kitna", "kitne", "खर्च", "कितना", "कितने", "खर्चा")):
         found.add("spend_today")
+    if any(p in joined for p in (" kitna paisa ", " kitne paise ", " कितना पैसा ", " कितने पैसे ", " how much money ",
+                                 " account mein ", " खाते में ")):
+        found.add("balance")
+    if any(p in joined for p in (" add payee ", " new payee ", " save payee ", " naya payee ", " नया पेयी ",
+                                 " पेयी जोड़ो ", " payee jodo ", " add a payee ")):
+        found.add("add_payee")
+    if any(p in joined for p in (" this month ", " is mahine ", " इस महीने ")):
+        found.add("month_paid")
+    if any(p in joined for p in (" last three ", " last 3 ", " recent payments ", " pichle teen ", " पिछले तीन ",
+                                 " पिछले 3 ", " last few ")):
+        found.add("recent")
     if any(p in joined for p in (" last payment ", " last paid ", " pichla ", " pichhla ", " aakhri ", " akhri ",
                                  " पिछला ", " पिछली ", " आखिरी ", " आख़िरी ", " last transaction ")):
         found.add("last_payment")
     return found
+
+
+def find_vpa(text: str, tokens: list[str]) -> str:
+    """A UPI ID typed ("raju@okbank") or spoken ("raju at okbank", "raju dot yadav at the rate ybl")."""
+    m = re.search(r"[a-z0-9.\-_]{2,}@[a-z][a-z0-9.\-]{1,63}", text.lower())
+    if m:
+        return m.group(0)
+    toks = [t for t in tokens if t not in ("rate",)]
+    for i, t in enumerate(toks):
+        handle = toks[i + 1] if i + 1 < len(toks) else ""
+        if t in AT_WORDS and handle in UPI_HANDLES and i > 0:
+            # name part: words before "at", joined; "dot" becomes "."
+            j, name = i - 1, []
+            while j >= 0 and toks[j] not in STOP_WORDS and not _is_num(toks[j]) and len(name) < 4:
+                name.insert(0, "." if toks[j] in ("dot", "डॉट") else toks[j])
+                j -= 1
+            if name and name[0] != ".":
+                return "".join(name) + "@" + handle
+    return ""
 
 
 def payee_query(tokens: list[str], amount_span: tuple[int, int] | None) -> str:
@@ -223,9 +258,19 @@ def payee_query(tokens: list[str], amount_span: tuple[int, int] | None) -> str:
 def parse(text: str) -> Parsed:
     norm = normalize(text)
     tokens = norm.split()
-    amount, span = find_amount(tokens)
+    vpa = find_vpa(text, tokens)
+    if vpa:   # digits inside a UPI ID ("raju2@ybl") are not an amount
+        tokens_for_amount = [t for t in tokens if t not in vpa.replace("@", " ").replace(".", " ").split()]
+        amount, _ = find_amount(tokens_for_amount)
+        span = None
+    else:
+        amount, span = find_amount(tokens)
+    intents = find_intents(norm, tokens)
+    if "recent" in intents:
+        intents.discard("last_payment")
+        amount, span = None, None
     return Parsed(text=text, tokens=tokens, lang=detect_lang(text, tokens), amount=amount,
-                  payee_query=payee_query(tokens, span), intents=find_intents(norm, tokens))
+                  payee_query="" if vpa else payee_query(tokens, span), intents=intents, vpa=vpa)
 
 
 ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",

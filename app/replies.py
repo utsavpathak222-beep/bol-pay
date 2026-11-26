@@ -36,8 +36,8 @@ T = {
         "hi": "{query} नहीं मिला। क्या आपका मतलब {name}, {area} है? हाँ या नहीं बोलिए।",
     },
     "not_found": {
-        "en": "I could not find {query} in your payees. To pay someone new, say scan code.",
-        "hi": "{query} आपकी सूची में नहीं मिला। किसी नए को भेजने के लिए स्कैन कोड बोलिए।",
+        "en": "I heard {query}. That is not one of your payees. Say the name again, or say scan code to pay someone new.",
+        "hi": "मैंने सुना: {query}। यह आपकी सूची में नहीं है। नाम फिर से बोलिए, या किसी नए को भेजने के लिए स्कैन कोड बोलिए।",
     },
     "unusual": {
         "en": "This is more than you usually pay {name}. You usually pay about {usual} rupees. Are you sure? Say yes or no.",
@@ -52,8 +52,8 @@ T = {
         "hi": "कृपया कीपैड पर पिन डालिए, या रुको बोलिए।",
     },
     "paid": {
-        "en": "Paid {words} rupees to {reg}. Reference ends {ref}.",
-        "hi": "{reg} को {amount} रुपये भेज दिए। रेफरेंस के आखिरी अंक {ref}।",
+        "en": "Paid {words} rupees to {reg}. Reference ends {ref}. Demo balance {balance} rupees.",
+        "hi": "{reg} को {amount} रुपये भेज दिए। रेफरेंस के आखिरी अंक {ref}। डेमो बैलेंस {balance} रुपये।",
     },
     "pending": {
         "en": "Payment is pending. I will tell you when it is confirmed. Do not pay again.",
@@ -94,6 +94,84 @@ T = {
         "hi": "आपका आखिरी पेमेंट {name}, {area} को {amount} रुपये का था, {when} {time} बजे।",
     },
     "no_payments": {"en": "You have no payments yet.", "hi": "अभी तक कोई पेमेंट नहीं है।"},
+    "setup": {
+        "en": "Welcome to Bol Pay. First, set up your demo bank account. Choose a 4 digit demo PIN on the keypad. Do not use your real UPI PIN.",
+        "hi": "बोल पे में स्वागत है। पहले अपना डेमो बैंक खाता बनाइए। कीपैड पर 4 अंकों का डेमो पिन चुनिए। अपना असली यूपीआई पिन मत डालिए।",
+    },
+    "setup_again": {
+        "en": "The two PINs did not match. Choose a 4 digit demo PIN again.",
+        "hi": "दोनों पिन अलग थे। 4 अंकों का डेमो पिन फिर से चुनिए।",
+    },
+    "setup_done": {
+        "en": "Your demo account is ready with {balance} rupees of demo money. Who do you want to pay?",
+        "hi": "आपका डेमो खाता तैयार है, उसमें {balance} रुपये का डेमो पैसा है। किसको पैसे भेजने हैं?",
+    },
+    "setup_wait": {
+        "en": "Please choose your 4 digit demo PIN on the keypad first.",
+        "hi": "कृपया पहले कीपैड पर 4 अंकों का डेमो पिन चुनिए।",
+    },
+    "wrong_pin": {
+        "en": "That PIN is wrong. {tries} left. Enter it again, or say cancel.",
+        "hi": "पिन गलत है। {tries} बचे हैं। फिर से डालिए, या रुको बोलिए।",
+    },
+    "pin_locked": {
+        "en": "Too many wrong PINs, so payments are locked for 24 hours. Nothing was paid. You can reset the demo account in Demo settings.",
+        "hi": "कई बार गलत पिन डाला गया, इसलिए 24 घंटे के लिए पेमेंट बंद हैं। कोई पैसा नहीं गया। डेमो सेटिंग्स में डेमो खाता रीसेट कर सकते हैं।",
+    },
+    "low_balance": {
+        "en": "Your demo balance is {balance} rupees, which is not enough. Nothing was paid.",
+        "hi": "आपका डेमो बैलेंस {balance} रुपये है, जो काफ़ी नहीं है। कोई पैसा नहीं गया।",
+    },
+    "daily_limit": {
+        "en": "This would cross the 1 lakh rupee daily UPI limit. Nothing was paid.",
+        "hi": "इससे 1 लाख रुपये की रोज़ की यूपीआई सीमा पार हो जाएगी। कोई पैसा नहीं गया।",
+    },
+    "bank_error": {
+        "en": "The bank could not complete this payment. Nothing was paid.",
+        "hi": "बैंक यह पेमेंट पूरा नहीं कर पाया। कोई पैसा नहीं गया।",
+    },
+    "reversed": {
+        "en": "Update: the pending payment of {amount} rupees to {reg} failed. The money is back in your account. Demo balance {balance} rupees.",
+        "hi": "अपडेट: {reg} को {amount} रुपये का पेंडिंग पेमेंट नहीं हुआ। पैसा आपके खाते में वापस आ गया। डेमो बैलेंस {balance} रुपये।",
+    },
+    "balance": {"en": "Your demo balance is {balance} rupees.", "hi": "आपका डेमो बैलेंस {balance} रुपये है।"},
+    "vpa_invalid": {
+        "en": "The bank could not find the UPI ID {vpa}. Nothing was paid.",
+        "hi": "बैंक को यूपीआई आईडी {vpa} नहीं मिली। कोई पैसा नहीं गया।",
+    },
+    "confirm_unverified": {
+        "en": "Careful: the bank could not confirm this UPI ID. The name on the code is {reg}. Paying {words} rupees, {digits}, to {vpa}. Say yes only if you trust it, or no to cancel.",
+        "hi": "ध्यान दीजिए: बैंक इस यूपीआई आईडी की पुष्टि नहीं कर पाया। कोड पर नाम {reg} है। {vpa} को {amount} रुपये, यानी {digits}। भरोसा हो तभी हाँ बोलिए, नहीं तो नहीं।",
+    },
+    "offer_save": {
+        "en": "Do you want to save {reg} as a payee? Say a short name for them, or say no.",
+        "hi": "क्या {reg} को अपनी सूची में जोड़ना है? उनका छोटा सा नाम बोलिए, या नहीं बोलिए।",
+    },
+    "saved": {
+        "en": "Saved {reg} as {name}. Next time just say {name}.",
+        "hi": "{reg} को {name} नाम से जोड़ दिया। अगली बार बस {name} बोलिए।",
+    },
+    "not_saved": {"en": "Okay, not saved.", "hi": "ठीक है, नहीं जोड़ा।"},
+    "add_start": {
+        "en": "To add a payee, scan their UPI QR code, or say their UPI ID, like raju at okbank.",
+        "hi": "पेयी जोड़ने के लिए उनका यूपीआई क्यूआर कोड स्कैन कीजिए, या उनकी यूपीआई आईडी बोलिए, जैसे raju at okbank।",
+    },
+    "add_name": {
+        "en": "The bank name for {vpa} is {reg}. What do you want to call them?",
+        "hi": "{vpa} का बैंक में नाम {reg} है। आप उन्हें क्या कहकर बुलाना चाहेंगे?",
+    },
+    "already_saved": {"en": "{reg} is already saved as {name}.", "hi": "{reg} पहले से {name} नाम से सूची में हैं।"},
+    "month_paid": {
+        "en": "This month you paid {name} {amount} rupees in {n} payments.",
+        "hi": "इस महीने आपने {name} को {n} पेमेंट में {amount} रुपये दिए।",
+    },
+    "month_none": {"en": "You have not paid {name} this month.", "hi": "इस महीने आपने {name} को कुछ नहीं दिया।"},
+    "month_which": {
+        "en": "Which payee? Say it like: how much did I pay Gupta Dairy this month.",
+        "hi": "किसको? ऐसे बोलिए: गुप्ता डेयरी को इस महीने कितना दिया।",
+    },
+    "recent": {"en": "Your last {n} payments: {items}", "hi": "आपके पिछले {n} पेमेंट: {items}"},
+    "recent_item": {"en": "{amount} rupees to {name}, {when}.", "hi": "{name} को {amount} रुपये, {when}।"},
     "too_large": {
         "en": "{amount} rupees is above the 1 lakh UPI limit for this demo. Nothing was paid.",
         "hi": "{amount} रुपये इस डेमो की 1 लाख की यूपीआई सीमा से ज़्यादा है। कोई पैसा नहीं गया।",

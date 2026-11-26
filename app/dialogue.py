@@ -4,47 +4,36 @@ Safety rules the code enforces, whatever the user says:
 - Only saved payees or a scanned UPI code can be paid; a sound-alike name is asked about, never assumed.
 - Every payment is read back (registered name, area, amount in words and digits) and needs a yes.
 - An amount over 3x the usual for that payee needs a second yes.
-- The PIN never reaches the server: the browser only reports that the keypad step finished.
+- The PIN goes only to the bank (POST /api/pin -> Session.submit_pin -> rail.pay); it is never part
+  of a conversation event, never stored by the dialogue and never logged.
+- The bank checks every UPI ID and its registered name is read back before the PIN.
 - "stop", "cancel" or "ruko" cancels at any step; a pending payment is never offered again.
 """
 from __future__ import annotations
 
-import json
-import random
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import llm
+from .db import DB, Store, now
 from .matcher import match_payee, pick_by_detail
-from .parser import choice_tier, find_choice, parse
+from .parser import STOP_WORDS, choice_tier, find_choice, parse
+from .rail import SandboxBank
+from .rail.base import DAILY_LIMIT, LOW_BALANCE, PIN_LOCKED, TXN_LIMIT, WRONG_PIN
 from .replies import amount_fields, fmt_amount, last_paid_text, say, when_text
 
-IST = timezone(timedelta(hours=5, minutes=30))
-DATA = Path(__file__).parent / "data"
 UPI_LIMIT = 100000
 SAY_CHOICES = {"en": ["one", "one or two", "one, two or three"], "hi": ["एक", "एक या दो", "एक, दो या तीन"]}
-
-
-def now() -> datetime:
-    return datetime.now(IST)
-
-
-def load_mock() -> tuple[list[dict], list[dict]]:
-    payees = json.loads((DATA / "payees.json").read_text(encoding="utf-8"))
-    base = now()
-    txns = []
-    for t in json.loads((DATA / "transactions.json").read_text(encoding="utf-8")):
-        hh, mm = map(int, t["time"].split(":"))
-        ts = (base - timedelta(days=t["days_ago"])).replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if ts > base:  # a "today" entry later than now would look odd; move it to just now
-            ts = base - timedelta(minutes=5)
-        txns.append({"payee_id": t["payee_id"], "amount": float(t["amount"]), "ts": ts,
-                     "ref": f"{random.randint(10**11, 10**12 - 1)}", "status": "success"})
-    return payees, txns
+NETWORK = {"ok", "drop_success", "drop_reversal"}
+TEST_PIN = "1234"     # only for Session() built without a database (unit tests)
+MONTH_WORDS = {"is", "mahine", "mahina", "kitna", "kitne", "diya", "diye", "this", "month", "how", "much", "did",
+               "paid", "what", "इस", "महीने", "कितना", "कितने", "दिया", "दिए"}
+NAME_FILLER = {"call", "them", "him", "her", "name", "naam", "save", "as", "it", "inko", "unko", "इनको", "उनको",
+               "नाम", "से", "रखो", "rakho", "bulao", "बुलाओ", "kaho", "कहो"}
 
 
 @dataclass
@@ -55,21 +44,36 @@ class Draft:
     candidates: list[dict] = field(default_factory=list)
     is_new: bool = False
     warned: bool = False
+    reg: str = ""              # registered name as the bank returned it
+    verified: bool = True      # False: the bank had no record, the name came from the QR code
 
 
 class Session:
-    def __init__(self, sid: str | None = None):
+    def __init__(self, sid: str | None = None, db: DB | None = None, rail=None):
         self.id = sid or uuid.uuid4().hex
-        self.payees, self.txns = load_mock()
+        test_mode = db is None
+        self.db = db or DB(":memory:")
+        self.rail = rail or SandboxBank(self.db)
+        self.store = Store(self.db, self.id)
+        if test_mode and not self.rail.has_account(self.id):
+            self.rail.open_account(self.id, TEST_PIN)
+        self.network = "ok"
         self.state = "ready"
         self.lang = "en"
         self.draft = Draft()
         self.last: dict = {}
         self.no_speech = 0
         self.misses = 0
-        self.simulate_drop = False
         self.carry_amount: float | None = None   # amount said before "not found", reused if they then scan
         self.touched = time.time()
+
+    @property
+    def payees(self) -> list[dict]:
+        return self.store.payees()
+
+    @property
+    def txns(self) -> list[dict]:
+        return self.store.txns()
 
     # ---------- helpers ----------
     def _out(self, key: str | None = None, *, text: str | None = None, card: dict | None = None,
@@ -101,11 +105,18 @@ class Session:
         self.touched = time.time()
         kind = event.get("type")
         if kind == "start":
+            if not self.rail.has_account(self.id):
+                self._reset("setup")
+                return self._out("setup", card={"type": "setup"}, listen=False)
             self._reset()
             return self._out("ready")
         if kind == "settings":
-            self.simulate_drop = bool(event.get("simulate_drop"))
-            return {**self.last, "settings": {"simulate_drop": self.simulate_drop}}
+            net = event.get("network")
+            if net in NETWORK:
+                self.network = net
+            elif "simulate_drop" in event:
+                self.network = "drop_success" if event.get("simulate_drop") else "ok"
+            return {**self.last, "settings": {"network": self.network}}
         if kind == "no_speech":
             self.no_speech += 1
             # Keep whatever card is on screen: the question it shows is still open.
@@ -117,9 +128,7 @@ class Session:
             return self._utterance(kind, button=kind)
         if kind == "choice":
             return self._utterance(str(event.get("index", "")), button="choice")
-        if kind == "pin_ok" and self.state == "await_pin":
-            return self._pay()
-        if kind == "scanned" and self.state == "await_scan":
+        if kind == "scanned" and self.state in ("await_scan", "add_wait"):
             return self._scanned(str(event.get("qr", "")))
         if kind == "utterance":
             alts = [str(a) for a in (event.get("alternatives") or [])[:3]]
@@ -169,9 +178,22 @@ class Session:
             return self._out("help")
         if "spend_today" in intents:
             return self._spend_today()
+        if "balance" in intents:
+            return self._out("balance", balance=fmt_amount(self.rail.balance(self.id) or 0), listen=False)
+        if "recent" in intents:
+            return self._recent()
+        if "month_paid" in intents:
+            return self._month_paid(p)
         if "last_payment" in intents:
             return self._last_payment()
+        if "add_payee" in intents:
+            self.draft = Draft()
+            self.state = "add_wait"
+            return self._out("add_start", card={"type": "scan", "mode": "add"})
         carry, self.carry_amount = self.carry_amount, None
+        if p.vpa:
+            self.draft = Draft(amount=p.amount or carry)
+            return self._by_vpa(p.vpa)
         if "scan" in intents:
             self.draft = Draft(amount=p.amount or carry)
             self.state = "await_scan"
@@ -253,8 +275,7 @@ class Session:
         if "yes" in intents and "no" not in intents:
             self.state = "await_pin"
             d = self.draft
-            return self._out("pin", listen=False, card={"type": "pin", "reg": d.payee["registered_name"],
-                                                       "amount": fmt_amount(d.amount)})
+            return self._out("pin", listen=False, card=self._pin_card())
         if "no" in intents:
             self._reset()
             return self._out("cancelled", listen=False)
@@ -263,10 +284,26 @@ class Session:
     def _in_await_pin(self, p, intents) -> dict:
         return self._out("pin_wait", card=self.last.get("card"), listen=False)
 
+    def _in_setup(self, p, intents) -> dict:
+        return self._out("setup_wait", card={"type": "setup"}, listen=False)
+
     def _in_await_scan(self, p, intents) -> dict:
         if p.amount and self.draft.amount is None:
             self.draft.amount = p.amount
+        if p.vpa:
+            return self._by_vpa(p.vpa)
         return self._out("scan_start", card={"type": "scan"}, listen=False)
+
+    def _in_add_wait(self, p, intents) -> dict:
+        if p.vpa:
+            return self._add_vpa(p.vpa)
+        return self._out("add_start", card={"type": "scan", "mode": "add"})
+
+    def _in_add_name(self, p, intents) -> dict:
+        return self._save_named(p, intents)
+
+    def _in_offer_save(self, p, intents) -> dict:
+        return self._save_named(p, intents)
 
     # ---------- steps ----------
     def _resolve_name(self, query: str) -> dict:
@@ -332,6 +369,13 @@ class Session:
             reg = d.payee["registered_name"]
             self._reset()
             return self._out("still_pending", amount=fmt_amount(pend["amount"]), reg=reg, listen=False)
+        if not d.reg:   # ask the bank for the registered name, even for a saved payee
+            v = self.rail.validate_vpa(d.payee["upi"], d.payee["registered_name"] if d.is_new else "")
+            if not v.ok:
+                vpa = d.payee["upi"]
+                self._reset()
+                return self._out("vpa_invalid", vpa=vpa, listen=False)
+            d.reg, d.verified = v.name, v.verified
         usual = None if d.is_new else self._usual(d.payee["id"])
         if usual and d.amount > 3 * usual and not d.warned:
             self.state = "unusual"
@@ -341,57 +385,163 @@ class Session:
         self.state = "confirm"
         f = amount_fields(d.amount)
         card = {"type": "confirm", "name": d.payee["name"], "area": d.payee["area"],
-                "reg": d.payee["registered_name"], "upi": d.payee["upi"], "amount": f["amount"],
-                "is_new": d.is_new}
-        key = "confirm_new" if d.is_new else "confirm"
-        return self._out(key, name=d.payee["name"], area=d.payee["area"], reg=d.payee["registered_name"],
+                "reg": d.reg, "upi": d.payee["upi"], "amount": f["amount"],
+                "is_new": d.is_new, "verified": d.verified}
+        key = "confirm_unverified" if not d.verified else "confirm_new" if d.is_new else "confirm"
+        return self._out(key, name=d.payee["name"], area=d.payee["area"], reg=d.reg, vpa=d.payee["upi"],
                          card=card, **f)
 
-    def _pay(self) -> dict:
+    def _pin_card(self, error: str = "") -> dict:
         d = self.draft
-        ref = f"{random.randint(10**11, 10**12 - 1)}"
-        if d.is_new and not self._payee(d.payee["id"]):
-            self.payees.append(d.payee)
-        status = "pending" if self.simulate_drop else "success"
-        self.txns.append({"payee_id": d.payee["id"], "amount": d.amount, "ts": now(), "ref": ref, "status": status})
+        return {"type": "pin", "reg": d.reg, "amount": fmt_amount(d.amount), "error": error}
+
+    def submit_pin(self, pin: str) -> dict:
+        """Called only by POST /api/pin. The PIN goes to the bank and is not kept anywhere here."""
+        if self.state != "await_pin":
+            return dict(self.last) if self.last else self._out("ready")
+        d = self.draft
+        r = self.rail.pay(self.id, d.payee["upi"], d.amount, pin, self.network)
+        if r.status == "failed":
+            if r.code == WRONG_PIN:
+                n = r.tries_left
+                tries = (f"{n} try" if n == 1 else f"{n} tries") if self.lang == "en" else f"{n} मौके"
+                text = say("wrong_pin", self.lang, tries=tries)
+                return self._out(text=text, card=self._pin_card(text), listen=False)
+            key = {PIN_LOCKED: "pin_locked", LOW_BALANCE: "low_balance", DAILY_LIMIT: "daily_limit",
+                   TXN_LIMIT: "too_large"}.get(r.code, "bank_error")
+            amt = fmt_amount(d.amount)
+            self._reset()
+            return self._out(key, balance=fmt_amount(r.balance or 0), amount=amt, listen=False)
+        self.store.add_txn(r.ref, d.payee["id"], d.payee["upi"], d.amount, r.status)
         f = amount_fields(d.amount)
-        reg = d.payee["registered_name"]
-        self._reset()
-        if status == "pending":
+        reg, ref = d.reg, r.ref[-4:]
+        if r.status == "pending":
+            self._reset()
             return self._out("pending", listen=False,
-                             card={"type": "pending", "reg": reg, "amount": f["amount"], "ref": ref[-4:]})
-        return self._out("paid", reg=reg, ref=ref[-4:], listen=False,
-                         card={"type": "done", "reg": reg, "amount": f["amount"], "ref": ref[-4:]}, **f)
+                             card={"type": "pending", "reg": reg, "amount": f["amount"], "ref": ref})
+        card = {"type": "done", "reg": reg, "amount": f["amount"], "ref": ref, "balance": fmt_amount(r.balance)}
+        paid = say("paid", self.lang, reg=reg, ref=ref, balance=fmt_amount(r.balance), **f)
+        if d.is_new and d.verified:
+            payee = d.payee
+            self._reset("offer_save")
+            self.draft.payee, self.draft.reg = payee, reg
+            card["save"] = True
+            return self._out(text=f"{paid} {say('offer_save', self.lang, reg=reg)}", card=card, listen=True)
+        self._reset()
+        return self._out(text=paid, listen=False, card=card)
 
     def _check_pending(self) -> dict:
         pend = [t for t in self.txns if t["status"] == "pending"]
         if not pend:
             return dict(self.last)
         t = pend[0]
-        t["status"], t["ts"] = "success", now()
-        reg = (self._payee(t["payee_id"]) or {}).get("registered_name", "")
-        return self._out("pending_done", amount=fmt_amount(t["amount"]), reg=reg, ref=t["ref"][-4:], listen=False,
-                         card={"type": "done", "reg": reg, "amount": fmt_amount(t["amount"]), "ref": t["ref"][-4:]})
+        r = self.rail.check_status(self.id, t["ref"])
+        if r.status == "pending":
+            return dict(self.last)
+        reg = self._name_for(t)["registered_name"]
+        amount, ref, bal = fmt_amount(t["amount"]), t["ref"][-4:], fmt_amount(r.balance or 0)
+        if r.status == "success":
+            self.store.set_status(t["ref"], "success")
+            return self._out("pending_done", amount=amount, reg=reg, ref=ref, listen=False,
+                             card={"type": "done", "reg": reg, "amount": amount, "ref": ref, "balance": bal})
+        self.store.set_status(t["ref"], "reversed")
+        return self._out("reversed", amount=amount, reg=reg, balance=bal, listen=False,
+                         card={"type": "reversed", "reg": reg, "amount": amount, "ref": ref, "balance": bal})
 
-    def _scanned(self, qr: str) -> dict:
+    def setup(self, pin: str, confirm: str) -> dict:
+        """Called only by POST /api/setup: opens the demo bank account with a demo PIN."""
+        if self.rail.has_account(self.id):
+            return dict(self.last) if self.last else self._out("ready")
+        self.state = "setup"
+        if pin != confirm or not re.fullmatch(r"\d{4}", pin or ""):
+            return self._out("setup_again", card={"type": "setup"}, listen=False)
+        balance = self.rail.open_account(self.id, pin)
+        self._reset()
+        return self._out("setup_done", balance=fmt_amount(balance))
+
+    def _qr(self, qr: str) -> tuple[str, str, float | None] | None:
         u = urlparse(qr.strip())
         q = parse_qs(u.query)
-        if u.scheme != "upi" or "pa" not in q:
+        if u.scheme.lower() != "upi" or "pa" not in q:
+            return None
+        am = None
+        try:
+            am = float(q["am"][0]) if "am" in q else None
+        except ValueError:
+            pass
+        return q["pa"][0].strip().lower(), unquote(q.get("pn", [""])[0]).strip(), am
+
+    def _scanned(self, qr: str) -> dict:
+        parsed = self._qr(qr)
+        if not parsed:
             self._reset()
             return self._out("scan_bad", listen=False)
-        vpa = q["pa"][0]
-        name = unquote(q.get("pn", [vpa])[0])
-        existing = next((p for p in self.payees if p["upi"] == vpa), None)
+        vpa, name, am = parsed
+        if self.state == "add_wait":
+            return self._add_vpa(vpa)
+        if am and not self.draft.amount:
+            self.draft.amount = am
+        return self._by_vpa(vpa, name)
+
+    def _saved_with(self, vpa: str) -> dict | None:
+        return next((p for p in self.payees if p["upi"].lower() == vpa.lower()), None)
+
+    def _by_vpa(self, vpa: str, hint: str = "") -> dict:
+        """Pay a UPI ID that was scanned or said. A saved payee is used as saved; anyone else is checked."""
         d = self.draft
-        d.payee = existing or {"id": f"new-{vpa}", "name": name, "area": "new payee", "registered_name": name,
-                               "upi": vpa, "aliases": []}
-        d.is_new = existing is None
-        if "am" in q and not d.amount:
-            try:
-                d.amount = float(q["am"][0])
-            except ValueError:
-                pass
+        existing = self._saved_with(vpa)
+        if existing:
+            d.payee = existing
+            return self._continue()
+        v = self.rail.validate_vpa(vpa, hint)
+        if not v.ok:
+            self._reset()
+            return self._out("vpa_invalid", vpa=vpa, listen=False)
+        d.payee = {"id": f"new-{v.vpa}", "name": v.name, "area": "new payee", "registered_name": v.name,
+                   "upi": v.vpa, "aliases": []}
+        d.is_new, d.reg, d.verified = True, v.name, v.verified
         return self._continue()
+
+    def _add_vpa(self, vpa: str) -> dict:
+        existing = self._saved_with(vpa)
+        if existing:
+            self._reset()
+            return self._out("already_saved", reg=existing["registered_name"], name=existing["name"], listen=False)
+        v = self.rail.validate_vpa(vpa)    # saving needs a name the bank confirmed, not one printed on a code
+        if not v.ok:
+            self._reset()
+            return self._out("vpa_invalid", vpa=vpa, listen=False)
+        self.draft.payee = {"id": f"new-{v.vpa}", "name": v.name, "area": "", "registered_name": v.name,
+                            "upi": v.vpa, "aliases": []}
+        self.draft.reg = v.name
+        self.state = "add_name"
+        return self._out("add_name", vpa=v.vpa, reg=v.name)
+
+    def _save_named(self, p, intents) -> dict:
+        words = [t for t in p.tokens if t not in STOP_WORDS and t not in NAME_FILLER
+                 and t not in ("no", "nahi", "nahin", "नहीं", "ना")]
+        if not words:
+            self._reset()
+            return self._out("not_saved", listen=False)
+        spoken = " ".join(words)
+        name = spoken if re.search(r"[ऀ-ॿ]", spoken) else spoken.title()
+        old_id = self.draft.payee["id"]
+        new = {**self.draft.payee, "id": f"u{uuid.uuid4().hex[:8]}", "name": name, "area": "Saved by you",
+               "aliases": [spoken], "detail_words": []}
+        self.store.add_payee(new)
+        # Earlier payments to this UPI ID now show under the new name.
+        self.db.run("UPDATE txns SET payee_id = ? WHERE user_id = ? AND payee_id = ?", (new["id"], self.id, old_id))
+        reg = new["registered_name"]
+        self._reset()
+        return self._out("saved", reg=reg, name=name, listen=False)
+
+    def _name_for(self, t: dict) -> dict:
+        p = self._payee(t["payee_id"])
+        if p:
+            return p
+        v = self.rail.validate_vpa(t.get("upi", ""))
+        name = v.name if v.ok else t.get("upi", "")
+        return {"name": name, "area": "new payee", "registered_name": name}
 
     def _spend_today(self) -> dict:
         today = now().date()
@@ -406,22 +556,55 @@ class Session:
         if not done:
             return self._out("no_payments", listen=False)
         t = max(done, key=lambda x: x["ts"])
-        p = self._payee(t["payee_id"]) or {"name": "", "area": ""}
+        p = self._name_for(t)
         return self._out("last_payment", amount=fmt_amount(t["amount"]), name=p["name"], area=p["area"],
                          when=when_text(t["ts"], now(), self.lang), time=f"{t['ts'].hour % 12 or 12}:{t['ts'].minute:02d}", listen=False)
 
+    def _recent(self, n: int = 3) -> dict:
+        done = sorted(self._done_txns(), key=lambda x: x["ts"], reverse=True)[:n]
+        if not done:
+            return self._out("no_payments", listen=False)
+        t0 = now()
+        items = " ".join(say("recent_item", self.lang, amount=fmt_amount(t["amount"]), name=self._name_for(t)["name"],
+                             when=when_text(t["ts"], t0, self.lang)) for t in done)
+        return self._out("recent", n=len(done), items=items, listen=False)
+
+    def _month_paid(self, p) -> dict:
+        query = " ".join(t for t in p.payee_query.split() if t not in MONTH_WORDS)
+        m = match_payee(query, self.payees) if query else None
+        if not m or m.kind != "one":
+            return self._out("month_which")
+        payee = m.payees[0]
+        start = now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        paid = [t for t in self._done_txns() if t["payee_id"] == payee["id"] and t["ts"] >= start]
+        if not paid:
+            return self._out("month_none", name=self._label(payee), listen=False)
+        return self._out("month_paid", name=self._label(payee), amount=fmt_amount(sum(t["amount"] for t in paid)),
+                         n=len(paid), listen=False)
+
     def history(self, limit: int = 8) -> list[dict]:
         rows = sorted(self.txns, key=lambda x: x["ts"], reverse=True)[:limit]
-        return [{"name": (self._payee(t["payee_id"]) or {}).get("name", ""),
-                 "area": (self._payee(t["payee_id"]) or {}).get("area", ""),
-                 "amount": fmt_amount(t["amount"]), "when": t["ts"].strftime("%d %b, %H:%M"),
-                 "status": t["status"]} for t in rows]
+        out = []
+        for t in rows:
+            p = self._name_for(t)
+            out.append({"name": p["name"], "area": p["area"], "amount": fmt_amount(t["amount"]),
+                        "when": t["ts"].strftime("%d %b, %H:%M"), "status": t["status"]})
+        return out
+
+    def hints(self) -> list[str]:
+        """Payee names and nicknames, for the browser recogniser's word hints."""
+        out: list[str] = []
+        for p in self.payees:
+            out += [p["name"], *p.get("aliases", [])[:3]]
+        return list(dict.fromkeys(out))[:50]
 
 
 class Sessions:
-    """In-memory sessions, each with its own copy of the mock data, capped so a public demo can't fill memory."""
+    """Conversation state per device, in memory. Payees, payments and the bank account live in SQLite."""
 
-    def __init__(self, cap: int = 500, ttl: float = 3 * 3600):
+    def __init__(self, db: DB | None = None, cap: int = 500, ttl: float = 3 * 3600):
+        self.db = db or DB()
+        self.rail = SandboxBank(self.db)
         self.cap, self.ttl, self.items = cap, ttl, {}
 
     def get(self, sid: str | None) -> Session:
@@ -432,6 +615,12 @@ class Sessions:
             return self.items[sid]
         if len(self.items) >= self.cap:
             del self.items[min(self.items, key=lambda k: self.items[k].touched)]
-        s = Session(sid if sid and len(sid) <= 64 else None)
+        ok = bool(sid and re.fullmatch(r"[a-f0-9]{32}", sid))
+        s = Session(sid if ok else None, self.db, self.rail)
         self.items[s.id] = s
         return s
+
+    def reset(self, sid: str) -> None:
+        """Demo settings > Reset: forget this device's account, payees and payments."""
+        self.items.pop(sid, None)
+        self.db.forget(sid)
