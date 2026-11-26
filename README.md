@@ -56,7 +56,7 @@ uv sync
 uv run pytest
 ```
 
-55 tests cover amounts in three scripts, intents, payee matching, and the full conversation: duplicate payees,
+59 tests cover amounts in three scripts, intents, payee matching, and the full conversation: duplicate payees,
 sound-alikes, cancel, unusual amounts, scan, network drop, repeat and silence.
 
 ## Optional key
