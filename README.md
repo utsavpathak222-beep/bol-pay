@@ -9,6 +9,8 @@ and digits, and waits for your yes. You enter the PIN on a keypad that is never 
 
 **Demo only:** mock payees and simulated payments. No bank is connected and no real money moves.
 
+Live demo: https://bol-pay-321232997426.asia-south1.run.app (Chrome or Edge, allow the microphone).
+
 ## Run it
 
 ```
@@ -20,10 +22,11 @@ No keys are needed. Without a mic, open **Type instead**.
 
 ## What the one core flow covers
 
-- English, Hindi, Hinglish and Devanagari in one sentence, including amounts like "dhai sau" (250),
+- English, Hindi, Hinglish and Devanagari in one sentence (the on-screen cards follow the language too), including amounts like "dhai sau" (250),
   "sadhe teen sau" (350), "two fifty" and "₹2,500".
 - Matches only saved payees and nicknames ("doodhwala", "Sharma ji ki dukaan"). Two shops with the same name:
-  it lists them with their area and when you last paid, and you say "one" or "two" or the area.
+  it lists them with their area and when you last paid, and you say "the second one" or the area
+  ("Saket wala"). A named area beats a misheard number, and if they disagree it asks again.
 - A name that only sounds like a payee ("Sunil" when you saved "Anil Kumar"): it asks, never assumes.
 - Every payment is read back and needs a yes. An amount over 3 times your usual for that payee needs a second yes.
 - New payee: say "scan code". The beep rises as the QR code nears the centre (demo scan, or the real camera
