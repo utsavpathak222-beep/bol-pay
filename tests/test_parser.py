@@ -72,3 +72,13 @@ def test_matching(query, kind, ids):
     m = match_payee(query, PAYEES)
     assert m.kind == kind
     assert {p["id"] for p in m.payees} == ids
+
+
+def test_choice_tiers():
+    from app.parser import find_choice, normalize
+    t = lambda x: normalize(x).split()
+    assert find_choice(t("the second one")) == 2
+    assert find_choice(t("first one")) == 1
+    assert find_choice(t("won")) == 1
+    assert find_choice(t("one or two")) is None
+    assert find_choice(t("पहला वाला दे दो")) == 1

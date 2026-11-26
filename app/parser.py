@@ -61,11 +61,25 @@ INTENT_WORDS = {
     "scan": {"scan", "qr", "स्कैन", "क्यूआर", "क्यूआर"},
     "help": {"help", "madad", "मदद", "सहायता"},
 }
-CHOICE_WORDS = {
-    1: {"one", "1", "1st", "first", "won", "van", "ek", "pehla", "pehle", "pahla", "pehli", "एक", "पहला", "पहले", "पहली", "वन"},
-    2: {"two", "2", "2nd", "second", "to", "too", "tu", "do", "doosra", "dusra", "doosre", "doosri", "दो", "दूसरा", "दूसरे", "दूसरी", "टू"},
-    3: {"three", "3", "3rd", "third", "tree", "free", "teen", "teesra", "tisra", "तीन", "तीसरा", "थ्री"},
-}
+# Tiered so a clear word beats a sound-alike: "I won't pay the second one" is 2, not 1.
+CHOICE_TIERS = [
+    {   # ordinals and Hindi forms: never anything else
+        1: {"1st", "first", "pehla", "pehle", "pahla", "pehli", "पहला", "पहले", "पहली"},
+        2: {"2nd", "second", "doosra", "dusra", "doosre", "doosri", "दूसरा", "दूसरे", "दूसरी"},
+        3: {"3rd", "third", "teesra", "tisra", "तीसरा", "तीसरी"},
+    },
+    {   # numbers ("one" also means "that one", so it sits below ordinals)
+        1: {"one", "1", "ek", "एक", "वन"},
+        2: {"two", "2", "दो", "टू"},
+        3: {"three", "3", "teen", "तीन", "थ्री"},
+    },
+    {   # what Chrome hears for a lone short number
+        1: {"won", "van"},
+        2: {"to", "too", "tu", "do"},
+        3: {"tree", "free"},
+    },
+]
+CHOICE_WORDS = {n: set().union(*(tier[n] for tier in CHOICE_TIERS)) for n in (1, 2, 3)}
 HINDI_MARKERS = {"ko", "bhejo", "rupaye", "karo", "haan", "nahi", "kitna", "kitne", "aaj", "ruko", "dobara",
                  "bolo", "kharch", "kharcha", "pichla", "aakhri", "wala", "wale", "ki", "ka", "hai", "mujhe",
                  "sau", "hazaar", "dhai", "dedh", "dedo", "bhej", "theek", "ji", "kiya", "kitni"}
@@ -168,11 +182,22 @@ def find_amount(tokens: list[str]) -> tuple[float | None, tuple[int, int] | None
     return round(value, 2), (s, e)
 
 
+def choice_tier(tokens: list[str]) -> tuple[int | None, int | None]:
+    """(option number, tier it came from). Two different numbers in one tier means unclear: (None, None)."""
+    # "de do" / "दे दो" is "give it", not "two"
+    tokens = [t for i, t in enumerate(tokens)
+              if not (t in ("do", "दो") and i and tokens[i - 1] in ("de", "दे", "kar", "कर"))]
+    for level, tier in enumerate(CHOICE_TIERS):
+        found = {n for n, words in tier.items() if any(t in words for t in tokens)}
+        if len(found) == 1:
+            return found.pop(), level
+        if len(found) > 1:
+            return None, None
+    return None, None
+
+
 def find_choice(tokens: list[str]) -> int | None:
-    for n, words in CHOICE_WORDS.items():
-        if any(t in words for t in tokens):
-            return n
-    return None
+    return choice_tier(tokens)[0]
 
 
 def find_intents(text: str, tokens: list[str]) -> set[str]:

@@ -57,5 +57,7 @@ def match_payee(query: str, payees: list[dict]) -> Match:
 def pick_by_detail(text: str, candidates: list[dict]) -> dict | None:
     """In a 'which one' step the user may say the area instead of a number: 'Saket wala'."""
     t = text.lower()
-    hits = [c for c in candidates if c["area"].lower() in t or c["registered_name"].lower().split()[0] in t]
+    def words(c):
+        return [c["area"].lower(), c["registered_name"].lower().split()[0], *c.get("detail_words", [])]
+    hits = [c for c in candidates if any(w in t for w in words(c))]
     return hits[0] if len(hits) == 1 else None

@@ -128,3 +128,51 @@ def test_silence_keeps_the_open_card():
     say(s, "Pay Sharma General Store 250")
     r = s.handle({"type": "no_speech"})
     assert r["card"]["type"] == "choose" and s.state == "choose"
+
+
+# ---- from a real Chrome session, 27 Nov ----
+
+def test_ordinal_beats_soundalike():
+    # Chrome heard "I won't pay the second one second"; "won" must not pick store 1
+    s = Session()
+    say(s, "Sharma General Store")
+    r = say(s, "I won't pay the second one second")
+    assert s.draft.payee["id"] == "p2" and "Saket" in r["reply"]
+
+
+def test_amount_only_keeps_amount_and_asks_who():
+    s = Session()
+    r = say(s, "250 rupees")
+    assert r["state"] == "await_payee"
+    r = say(s, "250 rupees")      # said again: not a payee name
+    assert r["state"] == "await_payee" and "250 rupees" in r["reply"] and "could not find" not in r["reply"]
+    r = say(s, "Gupta Dairy")
+    assert r["state"] == "confirm" and "2-5-0" in r["reply"]
+
+
+def test_area_beats_heard_number_in_hindi():
+    s = Session()
+    say(s, "शर्मा जनरल स्टोर को 250 रुपए")
+    r = say(s, "लाजपत नगर वाला दे दो")   # "दो" here is "give", not "two"
+    assert s.draft.payee["id"] == "p1" and r["state"] == "confirm"
+
+
+def test_hindi_area_name_picks_store():
+    s = Session()
+    say(s, "शर्मा जनरल स्टोर को 250 रुपए")
+    say(s, "साकेत वाला")
+    assert s.draft.payee["id"] == "p2"
+
+
+def test_conflicting_ordinal_and_area_asks_again():
+    s = Session()
+    say(s, "Sharma General Store 250")
+    r = say(s, "the first one in Saket")
+    assert r["state"] == "choose"
+
+
+def test_ask_amount_names_the_area_for_twins():
+    s = Session()
+    say(s, "Sharma General Store")
+    r = say(s, "second")
+    assert "Sharma General Store, Saket" in r["reply"]

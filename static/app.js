@@ -156,7 +156,7 @@
     el.label.textContent = listening ? "Listening…" : speaking ? "Tap to talk" : "Speak";
     el.speak.setAttribute("aria-label", listening ? "Listening. Tap to stop." : "Speak");
     const cardSpeak = el.body.querySelector('[data-act="speak"]');
-    if (cardSpeak) cardSpeak.textContent = listening ? "Listening… tap to stop" : "Speak your answer";
+    if (cardSpeak) cardSpeak.textContent = listening ? L().listening : L().speak;
   }
   function setBusy(b) { el.speak.classList.toggle("busy", b); }
   el.speak.addEventListener("click", () => {
@@ -186,9 +186,29 @@
 
   // ---------- cards ----------
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Card labels follow the language of the last reply, like the voice does.
+  const UI = {
+    en: { speak: "Speak your answer", listening: "Listening… tap to stop", yesPay: "Yes, pay", noCancel: "No, cancel",
+      yes: "Yes", no: "No", confirm: "Confirm payment", newPayee: "New payee: not in your saved list", area: "Area",
+      bank: "Bank name", upi: "UPI ID", check: "Check the amount", mean: "Did you mean", more: "More than you usually pay",
+      which: "Which one?", cancel: "Cancel", scan: "Scan a UPI QR code", camera: "Use the camera", demo: "Run the demo scan",
+      pending: "Payment pending", paid: "Paid", to: (n) => `to ${n}`, ref: (r) => `Reference ends ${r}`,
+      again: "Do not pay again. I will tell you when it is confirmed.", done: "Done", pin: "Enter UPI PIN",
+      amtTo: (a, n) => `₹${a} to ${n}`, clear: "Clear", del: "Delete", delLabel: "Delete last digit", keypad: "PIN keypad",
+      pay: (a) => `Pay ₹${a}`, digits: (n) => `${n} ${n === 1 ? "digit" : "digits"} entered` },
+    hi: { speak: "बोलकर जवाब दें", listening: "सुन रहा हूँ… रोकने के लिए दबाएँ", yesPay: "हाँ, भेजो", noCancel: "नहीं, रद्द करो",
+      yes: "हाँ", no: "नहीं", confirm: "पेमेंट पक्का करें", newPayee: "नया पेयी: आपकी सूची में नहीं", area: "इलाका",
+      bank: "बैंक में नाम", upi: "UPI ID", check: "रकम जाँचें", mean: "क्या आपका मतलब", more: "आम तौर से ज़्यादा रकम",
+      which: "कौन सा?", cancel: "रद्द करें", scan: "UPI QR कोड स्कैन करें", camera: "कैमरा चलाएँ", demo: "डेमो स्कैन चलाएँ",
+      pending: "पेमेंट पेंडिंग", paid: "भेज दिया", to: (n) => `${n} को`, ref: (r) => `रेफरेंस के आखिरी अंक ${r}`,
+      again: "दोबारा मत भेजिए। पक्का होते ही बताऊँगा।", done: "ठीक है", pin: "UPI पिन डालें",
+      amtTo: (a, n) => `₹${a}, ${n} को`, clear: "मिटाएँ", del: "पीछे", delLabel: "आखिरी अंक हटाएँ", keypad: "पिन कीपैड",
+      pay: (a) => `₹${a} भेजें`, digits: (n) => `${n} अंक डाले गए` },
+  };
+  const L = () => UI[last?.lang === "hi" ? "hi" : "en"];
   // Cards cover the big Speak button, so each card that waits for an answer gets its own.
-  const speakBtn = () => (Recognition ? `<button class="btn btn-plain" data-act="speak">Speak your answer</button>` : "");
-  function yesNo(yes = "Yes, pay", no = "No, cancel") {
+  const speakBtn = () => (Recognition ? `<button class="btn btn-plain" data-act="speak">${L().speak}</button>` : "");
+  function yesNo(yes = L().yesPay, no = L().noCancel) {
     return `<div class="actions">${speakBtn()}<button class="btn btn-yes" data-act="yes">${yes}</button>
       <button class="btn btn-no" data-act="no">${no}</button></div>`;
   }
@@ -198,38 +218,40 @@
     if (!card) { closeSheet(); return; }
     const t = card.type;
     let html = "";
+    const u = L();
+    el.body.lang = last?.lang === "hi" ? "hi" : "en";
     if (t === "confirm") {
-      html = `<h2 id="sheet-title">Confirm payment</h2>
+      html = `<h2 id="sheet-title">${u.confirm}</h2>
         <p class="big-amount">₹${esc(card.amount)}</p>
         <p class="who">${esc(card.name)}</p>
-        ${card.is_new ? `<p class="flag">New payee: not in your saved list</p>` : ""}
-        <dl class="facts"><dt>Area</dt><dd>${esc(card.area)}</dd><dt>Bank name</dt><dd>${esc(card.reg)}</dd>
-          <dt>UPI ID</dt><dd>${esc(card.upi)}</dd></dl>${yesNo()}`;
+        ${card.is_new ? `<p class="flag">${u.newPayee}</p>` : ""}
+        <dl class="facts"><dt>${u.area}</dt><dd>${esc(card.area)}</dd><dt>${u.bank}</dt><dd>${esc(card.reg)}</dd>
+          <dt>${u.upi}</dt><dd>${esc(card.upi)}</dd></dl>${yesNo()}`;
     } else if (t === "yesno") {
-      html = `<h2 id="sheet-title">${card.warning ? "Check the amount" : "Did you mean"}</h2>
+      html = `<h2 id="sheet-title">${card.warning ? u.check : u.mean}</h2>
         <p class="who">${esc(card.text)}</p>
-        ${card.warning ? `<p class="flag">More than you usually pay</p>` : ""}${yesNo("Yes", "No")}`;
+        ${card.warning ? `<p class="flag">${u.more}</p>` : ""}${yesNo(u.yes, u.no)}`;
     } else if (t === "choose") {
-      html = `<h2 id="sheet-title">Which one?</h2>` + card.options.map((o) =>
+      html = `<h2 id="sheet-title">${u.which}</h2>` + card.options.map((o) =>
         `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><b>${esc(o.name)}</b>
           <span>${esc(o.area)} · ${esc(o.last)}</span></button>`).join("") +
-        `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">Cancel</button></div>`;
+        `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
     } else if (t === "pin") {
       html = pinHtml(card);
     } else if (t === "scan") {
-      html = `<h2 id="sheet-title">Scan a UPI QR code</h2>
+      html = `<h2 id="sheet-title">${u.scan}</h2>
         <div class="viewfinder" id="vf"><div class="qr"></div><div class="frame"></div></div>
         <div class="actions">
-          ${"BarcodeDetector" in window ? `<button class="btn btn-plain" data-act="camera">Use the camera</button>` : ""}
-          <button class="btn btn-plain" data-act="demo-scan">Run the demo scan</button>
-          <button class="btn btn-no" data-act="cancel">Cancel</button></div>`;
+          ${"BarcodeDetector" in window ? `<button class="btn btn-plain" data-act="camera">${u.camera}</button>` : ""}
+          <button class="btn btn-plain" data-act="demo-scan">${u.demo}</button>
+          <button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
     } else if (t === "done" || t === "pending") {
       const pend = t === "pending";
       html = `<div class="result"><div class="tick ${pend ? "pending" : ""}" aria-hidden="true">${pend ? "…" : "✓"}</div>
-        <h2 id="sheet-title">${pend ? "Payment pending" : "Paid"}</h2>
-        <p class="big-amount">₹${esc(card.amount)}</p><p class="who">to ${esc(card.reg)}</p>
-        <p>Reference ends ${esc(card.ref)}</p>${pend ? `<p class="flag">Do not pay again. I will tell you when it is confirmed.</p>` : ""}</div>
-        <div class="actions"><button class="btn btn-plain" data-act="close">Done</button></div>`;
+        <h2 id="sheet-title">${pend ? u.pending : u.paid}</h2>
+        <p class="big-amount">₹${esc(card.amount)}</p><p class="who">${esc(u.to(card.reg))}</p>
+        <p>${esc(u.ref(card.ref))}</p>${pend ? `<p class="flag">${u.again}</p>` : ""}</div>
+        <div class="actions"><button class="btn btn-plain" data-act="close">${u.done}</button></div>`;
       if (pend) pendingTimer = setTimeout(() => send({ type: "check_pending" }), 6000);
       else cue.ok();
     }
@@ -262,14 +284,15 @@
   // ---------- PIN keypad ----------
   function pinHtml(card) {
     const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("");
-    return `<h2 id="sheet-title">Enter UPI PIN</h2>
-      <p class="who">₹${esc(card.amount)} to ${esc(card.reg)}</p>
+    const u = L();
+    return `<h2 id="sheet-title">${u.pin}</h2>
+      <p class="who">${esc(u.amtTo(card.amount, card.reg))}</p>
       <div class="dots" id="dots" aria-hidden="true"></div>
-      <div class="keypad" role="group" aria-label="PIN keypad">${keys}
-        <button class="key wide" data-key="clear">Clear</button><button class="key" data-key="0">0</button>
-        <button class="key wide" data-key="back" aria-label="Delete last digit">Delete</button></div>
-      <div class="actions"><button class="btn key-pay" id="pin-pay" disabled>Pay ₹${esc(card.amount)}</button>
-        <button class="btn btn-no" data-act="cancel">Cancel</button></div>`;
+      <div class="keypad" role="group" aria-label="${u.keypad}">${keys}
+        <button class="key wide" data-key="clear">${u.clear}</button><button class="key" data-key="0">0</button>
+        <button class="key wide" data-key="back" aria-label="${u.delLabel}">${u.del}</button></div>
+      <div class="actions"><button class="btn key-pay" id="pin-pay" disabled>${esc(u.pay(card.amount))}</button>
+        <button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
   }
   function wirePin() {
     let pin = "";   // lives only in this closure; never sent, never stored
@@ -285,7 +308,7 @@
       if (k === "clear") pin = ""; else if (k === "back") pin = pin.slice(0, -1); else if (pin.length < 6) pin += k;
       tone(520, 40, 0, "square", 0.05);
       // Announce how many digits, never which digits: someone nearby may be listening.
-      announce(`${pin.length} ${pin.length === 1 ? "digit" : "digits"} entered`);
+      announce(L().digits(pin.length));
       draw();
     });
     pay.addEventListener("click", () => { pin = ""; send({ type: "pin_ok" }); });

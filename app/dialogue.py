@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import llm
 from .matcher import match_payee, pick_by_detail
-from .parser import find_choice, parse
+from .parser import choice_tier, find_choice, parse
 from .replies import amount_fields, fmt_amount, last_paid_text, say, when_text
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -199,23 +199,31 @@ class Session:
         return self._continue()
 
     def _in_await_payee(self, p, intents) -> dict:
-        if p.amount and self.draft.amount is None:
+        if p.amount:
             self.draft.amount = p.amount
-        query = p.payee_query or " ".join(p.tokens)
-        if not query:
-            return self._out("ask_payee")
+        query = p.payee_query
+        if not query and not p.amount:
+            query = " ".join(p.tokens)
+        if not query:   # only an amount (Chrome often drops the name): keep it and ask who
+            return self._ask_payee()
         return self._resolve_name(query)
 
     def _in_await_amount(self, p, intents) -> dict:
         if p.amount:
             self.draft.amount = p.amount
             return self._continue()
-        return self._out("ask_amount", name=self.draft.payee["name"])
+        return self._out("ask_amount", name=self._label(self.draft.payee))
 
     def _in_choose(self, p, intents) -> dict:
         cands = self.draft.candidates
-        n = find_choice(p.tokens)
-        pick = cands[n - 1] if n and n <= len(cands) else pick_by_detail(p.text, cands)
+        n, tier = choice_tier(p.tokens)
+        by_number = cands[n - 1] if n and n <= len(cands) else None
+        by_detail = pick_by_detail(p.text, cands)
+        # A named area is more specific than a heard number, except an ordinal that disagrees: then ask again.
+        if by_detail and by_number and by_detail != by_number:
+            pick = None if tier == 0 else by_detail
+        else:
+            pick = by_detail or by_number
         if not pick:
             return self._out("say_number", say=SAY_CHOICES[self.lang][len(cands) - 1],
                              card=self._choose_card())
@@ -283,6 +291,17 @@ class Session:
         self.carry_amount = amount
         return self._out("not_found", query=query, listen=True)
 
+    def _ask_payee(self) -> dict:
+        self.state = "await_payee"
+        if self.draft.amount:
+            return self._out("ask_payee_amount", amount=fmt_amount(self.draft.amount))
+        return self._out("ask_payee")
+
+    def _label(self, payee: dict) -> str:
+        """Name plus area when another saved payee shares the name, so the user hears which one."""
+        twins = [x for x in self.payees if x["name"].lower() == payee["name"].lower()]
+        return f"{payee['name']}, {payee['area']}" if len(twins) > 1 else payee["name"]
+
     def _choose_card(self) -> dict:
         t = now()
         return {"type": "choose", "options": [
@@ -300,11 +319,10 @@ class Session:
     def _continue(self) -> dict:
         d = self.draft
         if d.payee is None:
-            self.state = "await_payee"
-            return self._out("ask_payee")
+            return self._ask_payee()
         if not d.amount:
             self.state = "await_amount"
-            return self._out("ask_amount", name=d.payee["name"])
+            return self._out("ask_amount", name=self._label(d.payee))
         if d.amount > UPI_LIMIT:
             amt = fmt_amount(d.amount)
             self._reset()

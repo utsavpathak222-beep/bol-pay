@@ -19,6 +19,7 @@ T = {
         "hi": "बोलिए किसको कितने भेजने हैं, जैसे: गुप्ता डेयरी को 60 रुपये भेजो। आप पूछ भी सकते हैं: आज कितना खर्च हुआ? रद्द करने के लिए कभी भी रुको बोलिए।",
     },
     "ask_payee": {"en": "Who do you want to pay?", "hi": "किसको पैसे भेजने हैं?"},
+    "ask_payee_amount": {"en": "{amount} rupees. Who do you want to pay?", "hi": "{amount} रुपये। किसको भेजने हैं?"},
     "ask_amount": {"en": "How much do you want to pay {name}?", "hi": "{name} को कितने रुपये भेजने हैं?"},
     "confirm": {
         "en": "Paying {words} rupees, {digits}, to {name}, {area}, registered name {reg}. Say yes to confirm or no to cancel.",
