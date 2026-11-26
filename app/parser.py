@@ -105,6 +105,8 @@ def normalize(text: str) -> str:
     t = re.sub(r"(?<=\d),(?=\d)", "", t)          # 2,500 -> 2500
     t = re.sub(r"\brs\.?", " rs ", t)
     t = re.sub(r"(\d)([^\d\s.])", r"\1 \2", t)      # 250rs -> 250 rs
+    t = re.sub(r"([a-zऀ-ॣ])(\d)", r"\1 \2", t)      # Saket180 -> Saket 180 (speech engines glue these)
+    t = re.sub(r"[।॥]", " ", t)                     # Hindi full stop
     t = re.sub(r"[^\w\sऀ-ॿ.₹]", " ", t)  # keep Devanagari incl. matras
     t = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", t)       # dots that are not decimals
     return re.sub(r"\s+", " ", t).strip()
@@ -175,6 +177,9 @@ def find_amount(tokens: list[str]) -> tuple[float | None, tuple[int, int] | None
     good = []
     for s, e in runs:
         run = tokens[s:e]
+        if len(run) > 1 and run[-1] in ("do", "दो") and e == len(tokens):
+            e -= 1        # "120 do" / "do sau do" at the end: the last "do" is "give", not 2
+            run = run[:-1]
         if len(run) == 1 and run[0] in AMBIGUOUS and not near_currency(s, e):
             continue  # "do" alone is a verb, not 2
         value = _run_value(run)
@@ -260,7 +265,8 @@ def parse(text: str) -> Parsed:
     tokens = norm.split()
     vpa = find_vpa(text, tokens)
     if vpa:   # digits inside a UPI ID ("raju2@ybl") are not an amount
-        tokens_for_amount = [t for t in tokens if t not in vpa.replace("@", " ").replace(".", " ").split()]
+        vpa_words = normalize(vpa.replace("@", " ").replace(".", " ")).split()
+        tokens_for_amount = [t for t in tokens if t not in vpa_words]
         amount, _ = find_amount(tokens_for_amount)
         span = None
     else:

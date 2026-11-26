@@ -1,13 +1,16 @@
 # Bol Pay
 
-Pay by UPI by speaking. A voice-first prototype for blind and low-vision people in India, built for the
+Pay by UPI by speaking. A voice-first app for blind and low-vision people in India, built for the
 India Runs on Voice hackathon (theme: Everyday access for all).
 
 You say "Sharma General Store ko 250 rupaye bhejo". Bol Pay finds the payee in your own saved list,
-asks which one if two shops share a name, reads back the bank-registered name and the amount in words
-and digits, and waits for your yes. You enter the PIN on a keypad that is never spoken or sent anywhere.
+asks which one if two shops share a name, reads back the name the bank has for that UPI ID and the amount
+in words and digits, and waits for your yes. Then you enter your PIN, the bank checks it, and Bol Pay tells
+you what happened: paid with your balance left, a wrong PIN with tries left, not enough money, or a payment
+that timed out and later went through or came back.
 
-**Demo only:** mock payees and simulated payments. No bank is connected and no real money moves.
+**Demo:** payments run against a test bank inside the app, with demo money. No real bank is connected and no
+real money moves. Use a demo PIN, never your real UPI PIN.
 
 Live demo: https://bol-pay-321232997426.asia-south1.run.app (Chrome or Edge, allow the microphone).
 
@@ -18,39 +21,67 @@ docker compose up --build
 ```
 
 Open http://localhost:8000 in Chrome or Edge, press **Speak**, and allow the microphone.
-No keys are needed. Without a mic, open **Type instead**.
+No keys are needed: the main screen says "Sarvam key not set" and Chrome's own recogniser listens instead.
+Without a mic, open **Type instead**.
 
-## What the one core flow covers
+First run: Bol Pay asks you to choose a 4-digit demo PIN (entered twice) and opens a demo account with
+25,000 rupees of demo money and 8 sample payees, so you can try it at once.
 
-- English, Hindi, Hinglish and Devanagari in one sentence (the on-screen cards follow the language too), including amounts like "dhai sau" (250),
-  "sadhe teen sau" (350), "two fifty" and "₹2,500".
-- Matches only saved payees and nicknames ("doodhwala", "Sharma ji ki dukaan"). Two shops with the same name:
-  it lists them with their area and when you last paid, and you say "the second one" or the area
-  ("Saket wala"). A named area beats a misheard number, and if they disagree it asks again.
-- A name that only sounds like a payee ("Sunil" when you saved "Anil Kumar"): it asks, never assumes.
-- Every payment is read back and needs a yes. An amount over 3 times your usual for that payee needs a second yes.
-- New payee: say "scan code". The beep rises as the QR code nears the centre (demo scan, or the real camera
-  where the browser supports barcode detection), then it reads out the registered name.
-- PIN keypad: the screen reader announces how many digits are entered, never which ones. The PIN never leaves the page.
-- "stop", "cancel" or "ruko" cancels at any step and confirms nothing was paid. "repeat" or "dobara bolo" repeats slowly.
-- Silence: after about 8 seconds it asks again; after two misses it asks you to press and speak close to the phone.
-- Network drop (Demo settings): the payment shows as pending, it says "Do not pay again", blocks a repeat
-  payment to the same payee, and announces when it is confirmed.
-- "How much did I spend today?" and "What was my last payment?"
-- Replies come back in the language you last spoke.
+## What you can do by voice
+
+- **Pay a saved payee**, in English, Hindi or Hinglish: "Gupta Dairy ko saath rupaye bhejo", "pay Raju 90",
+  "dhai sau" (250), "two fifty", "₹2,500". Nicknames work ("doodhwala", "Sharma ji ki dukaan").
+- **Two payees with one name:** it lists both with their area and when you last paid; you say "the second one"
+  or "Saket wala".
+- **Names it is not sure of:** it never guesses. "Sunil" when you saved "Anil Kumar" gets "Did you mean Anil Kumar?".
+  A phrase that matches nobody gets "I heard ... That is not one of your payees", so you know what it heard.
+- **Pay someone new:** say their UPI ID ("priya dot sharma at okbank") or say "scan code" and scan their UPI QR.
+  The bank's name for that UPI ID is read out before you confirm. A QR whose UPI ID the bank cannot confirm is
+  flagged: "The bank could not confirm this name. Pay only if you trust this code."
+- **Save them afterwards:** "Do you want to save Priya Sharma? Say a short name". Or say "add payee" any time.
+- **Ask about your money:** "kitna paisa hai" / "what is my balance", "last 3 payments",
+  "how much did I pay Gupta Dairy this month".
+- **Safety:** every payment is read back and needs a yes; an amount over 3 times your usual for that payee needs a
+  second yes; "stop", "cancel" or "ruko" cancels at any step and says nothing was paid; "repeat" repeats slowly.
+- **QR scanning by ear:** beeps rise as the code nears the centre of the camera, then a lock sound. Works with
+  the phone camera (barcode detection), the laptop camera (jsQR), or a photo of the code.
+- **Bank results spoken:** paid (with balance), wrong PIN (tries left, locked after 3), not enough balance,
+  over the 1 lakh per payment or per day limit, unknown UPI ID, and timeouts (Demo settings > Bank network):
+  pending with "do not pay again", then confirmed or money returned.
 
 ## How it works
 
 | Part | What |
 |---|---|
-| Speech in and out | The browser's Web Speech API (en-IN or hi-IN recognition, Indian English and Hindi voices) |
-| Conversation | A Python state machine (`app/dialogue.py`) behind one endpoint, `POST /api/turn` |
-| Understanding | Built-in parser for amounts, intents and names (`app/parser.py`), fuzzy payee matching (`app/matcher.py`) |
-| Optional AI | If `GEMINI_API_KEY` is set, Gemini is asked only when the built-in parser finds neither who nor how much. Without a key the app shows "key not set" and works fully |
-| Data | `app/data/payees.json` (8 payees, two Sharma General Stores) and 20 past payments, copied per browser session in memory |
+| Listening | With `SARVAM_API_KEY`: the page records the turn (16 kHz WAV, stops on 1.2 s of quiet) and the server sends it to Sarvam Saaras v4 with up to 50 "keyterms": this user's payee names and nicknames in Latin and Devanagari. Without a key, or if Sarvam fails: Chrome's Web Speech API. The app offers it the same names as phrase hints, but Chrome's online recogniser currently rejects them (`phrases-not-supported`), so the app retries without |
+| Speaking | The browser's speech synthesis, Indian English or Hindi voice, sentence by sentence |
+| Conversation | A Python state machine (`app/dialogue.py`); endpoints `POST /api/turn`, `/api/listen`, `/api/pin`, `/api/setup` |
+| Understanding | Built-in parser for amounts, intents, UPI IDs and names in three scripts (`app/parser.py`). Payee matching compares names by sound across Latin and Devanagari (`app/translit.py`, `app/matcher.py`) and only accepts a payee that clearly beats the next one |
+| Payments | `app/rail/`: a `PaymentRail` interface (check UPI ID, pay, check status, balance) and `SandboxBank`, a test bank that follows UPI's steps and failure codes. A partner bank's API replaces it later (`app/rail/partner.py` explains how) |
+| PIN | Sent only to `/api/pin`, checked by the bank against a salted hash (PBKDF2), never logged or kept on the page. A real launch uses NPCI's secure PIN screen at the user's bank instead |
+| Data | SQLite in a Docker volume: payees, payments and demo bank accounts per device. Inactive demo accounts are cleared after 14 days |
+| Optional AI | With `GEMINI_API_KEY`, Gemini is asked only when the built-in parser finds neither who nor how much |
 
-If the AI service is slow, costly or down, nothing breaks: the built-in parser handles the core flow, and
-any AI failure just leads to "please say it again".
+**Why a test bank and not real UPI:** NPCI's UPI rules (Consolidated Circular, 18 Sep 2026, clause 7.9) do not
+allow person-to-person "intent" payments, so an app cannot hand the payment to GPay or PhonePe. Moving real money
+needs a licensed UPI app provider with a sponsor bank. The bank-facing code sits behind one interface so that
+swap does not touch the voice flow.
+
+**If a service gets costly or stops:** without Sarvam, Chrome's recogniser takes over (less accurate on names,
+see the eval below); without Gemini, the built-in parser handles the core flow. Nothing needs a key to start.
+
+## Speech accuracy
+
+`eval/` measures it on real audio instead of trusting it: 44 phrases (English, Hindi, Hinglish, and 4 names that
+are not saved payees), two Indian neural voices per language, clean and with background noise (176 clips).
+
+| Engine | Right payee and amount | Asked again | Wrong |
+|---|---|---|---|
+| Sarvam with this user's payee names | 170 / 176 (97%) | 4 | 2 |
+| Sarvam without names | 164 / 176 (93%) | 10 | 2 |
+
+The audio is synthetic, and some parser fixes came from misses in this same set, so treat these as a check, not
+a field result. Details and limits: [eval/results.md](eval/results.md).
 
 ## Tests
 
@@ -59,9 +90,10 @@ uv sync
 uv run pytest
 ```
 
-59 tests cover amounts in three scripts, intents, payee matching, and the full conversation: duplicate payees,
-sound-alikes, cancel, unusual amounts, scan, network drop, repeat and silence.
+90 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
+the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
+no keys" and Sarvam failing.
 
-## Optional key
+## Optional keys
 
-Copy `.env.example` to `.env` and set `GEMINI_API_KEY`. Never commit `.env`.
+Copy `.env.example` to `.env` and set `SARVAM_API_KEY` (speech) and/or `GEMINI_API_KEY`. Never commit `.env`.

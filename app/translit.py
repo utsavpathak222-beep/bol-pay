@@ -29,11 +29,9 @@ def to_latin(text: str) -> str:
     """Devanagari to plain Latin. Latin input passes through unchanged."""
     if not DEVANAGARI.search(text):
         return text
-    text = unicodedata.normalize("NFC", text)
     # Precomposed nukta letters (क़ ख़ ग़ ज़ ड़ ढ़ फ़) to base + nukta, so one table covers both forms.
-    text = unicodedata.normalize("NFD", text)
-    out: list[str] = []
-    chars = list(text)
+    chars = list(unicodedata.normalize("NFD", unicodedata.normalize("NFC", text)))
+    units: list[list] = []     # [kind, consonant, vowel, inherent]: kind C (consonant), V (vowel), O (other)
     i = 0
     while i < len(chars):
         c = chars[i]
@@ -44,21 +42,29 @@ def to_latin(text: str) -> str:
                 i += 1
             nxt = chars[i + 1] if i + 1 < len(chars) else ""
             if nxt in MATRAS:
-                out.append(sound + MATRAS[nxt])
+                units.append(["C", sound, MATRAS[nxt], False])
                 i += 2
-                continue
-            if nxt == VIRAMA:
-                out.append(sound)
+            elif nxt == VIRAMA:
+                units.append(["C", sound, "", False])
                 i += 2
-                continue
-            # Inherent "a", dropped at the end of a word (राकेश is "rakesh", not "rakesha").
-            end = not nxt or not (nxt in CONSONANTS or nxt in SIGNS or nxt == NUKTA_SIGN)
-            out.append(sound if end else sound + "a")
-            i += 1
+            else:
+                # Inherent "a", dropped at the end of a word (राकेश is "rakesh", not "rakesha").
+                end = not nxt or not (nxt in CONSONANTS or nxt in SIGNS or nxt == NUKTA_SIGN)
+                units.append(["C", sound, "" if end else "a", not end])
+                i += 1
             continue
-        out.append(VOWELS.get(c) or SIGNS.get(c) or ("" if c in (VIRAMA, NUKTA_SIGN) else c))
+        if c in VOWELS:
+            units.append(["V", "", VOWELS[c], False])
+        else:
+            units.append(["O", SIGNS.get(c) or ("" if c in (VIRAMA, NUKTA_SIGN) else c), "", False])
         i += 1
-    return "".join(out)
+    # Hindi drops an inherent "a" between a voiced syllable and a consonant that has a vowel:
+    # लाजपत is "lajpat", दूधवाला is "doodhwala", करना is "karna". Checked right to left.
+    for k in range(len(units) - 2, 0, -1):
+        u, prev, nxt = units[k], units[k - 1], units[k + 1]
+        if u[3] and u[2] == "a" and prev[0] in "CV" and prev[2] and nxt[0] == "C" and nxt[2]:
+            u[2] = ""
+    return "".join(u[1] + u[2] for u in units)
 
 
 # Order matters: longer clusters before the letters inside them.
@@ -78,6 +84,7 @@ def sound_key(text: str) -> str:
     t = re.sub(r"(?<=[bcdfgjklmnprstv])h", "", t)    # aspirates: kh->k, dh->d, bh->b
     t = re.sub(r"y\b", "i", t)                        # mummy -> mummi
     t = re.sub(r"(.)\1+", r"\1", t)                   # doubled letters
+    t = re.sub(r"val[ei]\b", "vala", t)               # wale / wali / वाले are the same word as wala
     return re.sub(r"\s+", " ", t).strip()
 
 

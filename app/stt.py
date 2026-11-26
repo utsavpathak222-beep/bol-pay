@@ -76,8 +76,9 @@ def transcribe(audio: bytes, terms: list[str], timeout: float = 8.0) -> dict | N
     """{'text', 'lang'} or None. Never raises: any failure means 'use the browser recogniser'."""
     if not key_set() or not audio or len(audio) > MAX_BYTES:
         return None
-    fields = {"model": MODEL, "mode": MODE, "language_code": "unknown",
-              "keyterms": json.dumps(terms[:MAX_KEYTERMS], ensure_ascii=False)}
+    fields = {"model": MODEL, "mode": MODE, "language_code": "unknown"}
+    if terms:
+        fields["keyterms"] = json.dumps(terms[:MAX_KEYTERMS], ensure_ascii=False)
     body, ctype = _multipart(fields, audio)
     req = urllib.request.Request(URL, data=body, method="POST", headers={
         "api-subscription-key": os.environ["SARVAM_API_KEY"].strip(), "Content-Type": ctype})

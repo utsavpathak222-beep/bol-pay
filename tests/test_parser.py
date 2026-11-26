@@ -83,3 +83,14 @@ def test_choice_tiers():
     assert find_choice(t("won")) == 1
     assert find_choice(t("one or two")) is None
     assert find_choice(t("पहला वाला दे दो")) == 1
+
+
+def test_speech_engine_quirks():
+    # Sarvam glues numbers to words and ends Hindi sentences with a danda.
+    assert parse("Pay the chemist320.").amount == 320
+    assert parse("दूधवाले को ₹75 भेजो।").payee_query == "दूधवाले"
+    assert parse("pay 100 to raju2@ybl").amount == 100
+    assert parse("raju2@ybl").amount is None
+    assert parse("Fresh Fruits Corner को ₹120 दो।").amount == 120
+    assert parse("raju ko do sau do").amount == 200
+    assert parse("raju ko do sau do rupaye").amount == 202

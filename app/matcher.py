@@ -90,8 +90,12 @@ def match_payee(query: str, payees: list[dict]) -> Match:
 
 
 def area_said(text: str, payee: dict) -> bool:
-    t = f" {sound_key(text)} "
-    return f" {sound_key(payee['area'])} " in t
+    t, area = sound_key(text), sound_key(payee["area"])
+    if f" {area} " in f" {t} ":
+        return True
+    # Consonants only, so "लाजपत नगर" and "Lajpat Nagar" agree when the vowels drift.
+    sk = skeleton(area)
+    return len(sk) >= 4 and sk in skeleton(t)
 
 
 def pick_by_detail(text: str, candidates: list[dict]) -> dict | None:
