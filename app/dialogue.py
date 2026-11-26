@@ -116,6 +116,10 @@ class Session:
                 self.network = net
             elif "simulate_drop" in event:
                 self.network = "drop_success" if event.get("simulate_drop") else "ok"
+            if not self.rail.has_account(self.id) and self.state != "setup":
+                # The page sends settings on load; a new device goes straight to the PIN set-up.
+                self._reset("setup")
+                self._out("setup", card={"type": "setup"}, listen=False)
             return {**self.last, "settings": {"network": self.network}}
         if kind == "no_speech":
             self.no_speech += 1

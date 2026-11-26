@@ -86,3 +86,13 @@ def test_reset_forgets_account():
     sid = ready_session()
     r = client.post("/api/reset", json={"session": sid}).json()
     assert r["state"] == "setup"
+
+
+def test_page_load_on_a_new_device_shows_pin_setup():
+    """The page sends a settings event on load; a device with no demo account gets the set-up card."""
+    sid = new_sid()
+    r = client.post("/api/turn", json={"session": sid, "event": {"type": "settings", "network": "ok"}}).json()
+    assert r["state"] == "setup" and r["card"]["type"] == "setup"
+    sid = ready_session()
+    r = client.post("/api/turn", json={"session": sid, "event": {"type": "settings", "network": "ok"}}).json()
+    assert r["state"] == "ready"

@@ -494,6 +494,8 @@
   }
   fetch("/api/status").then((r) => r.json()).then((s) => {
     el.ai.textContent = s.ai; useSarvam = !!s.stt_key_set; showStt();
+    // The brief asks that a missing key is visible on the main screen, not only in Demo settings.
+    if (!s.stt_key_set) { $("key-note").textContent = "Sarvam key not set: using the browser's speech recogniser."; $("key-note").hidden = false; }
   }).catch(() => { el.ai.textContent = ""; });
   if (!Recognition && !Recorder?.supported) {
     el.mic.textContent = "Voice input is not supported in this browser. Use Chrome or Edge, or Type instead.";
@@ -501,6 +503,7 @@
   }
   if (synth) synth.onvoiceschanged = () => synth.getVoices();
   post("/api/turn", { session, event: { type: "settings", network: "ok" } }).then((d) => {
+    if (d && d.card?.type === "setup") { render(d); return; }   // first run: show the PIN set-up at once
     if (d) { last = d; if (d.history) renderHistory(d.history); }
     el.reply.textContent = "Press Speak, then say who to pay and how much.";
   });
