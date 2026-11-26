@@ -1,23 +1,28 @@
-// Bol Pay front end: the browser listens (Web Speech API), the server decides, the browser speaks.
-// The UPI PIN stays on this page: the server only hears that the keypad step finished.
+// Bol Pay front end. The server understands, decides and pays; this page listens and speaks.
+// Listening: with a Sarvam key the page records and the server transcribes with the user's payee names.
+// Without one (or if Sarvam fails) Chrome's own recogniser is used, hinted with the same names.
+// The demo PIN goes only to /api/pin and /api/setup; it is never stored on the page or sent with speech.
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const el = { reply: $("reply"), heard: $("heard"), speak: $("speak"), label: $("speak-label"), sheet: $("sheet"),
     body: $("sheet-body"), history: $("history"), sr: $("sr"), typed: $("typed"), input: $("typed-input"),
-    drop: $("drop"), ai: $("ai-status"), mic: $("mic-status") };
+    network: $("network"), reset: $("reset"), ai: $("ai-status"), stt: $("stt-status"), mic: $("mic-status") };
 
   const store = {
-    get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch { return null; } },
-    set(k, v, local) { try { (local ? localStorage : sessionStorage).setItem(k, v); } catch { /* private mode */ } },
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode: the session lasts this visit */ } },
   };
   let session = store.get("bolpay-session");
   let recogLang = store.get("bolpay-lang") || "en-IN";
-  let started = false, listening = false, speaking = false, recog = null, gotResult = false, silenceTimer = null;
-  let last = null, pendingTimer = null;
+  let started = false, listening = false, speaking = false, recog = null, rec = null, gotResult = false;
+  let silenceTimer = null, hardStop = null, last = null, pendingTimer = null;
+  let useSarvam = false, phrasesOff = false;
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const Recorder = window.BolRecorder;
   const synth = window.speechSynthesis;
+  const canListen = () => (useSarvam && Recorder?.supported) || !!Recognition;
 
   // ---------- sound cues ----------
   let audio = null;
@@ -30,22 +35,23 @@
       o.connect(g).connect(audio.destination); o.start(t); o.stop(t + ms / 1000 + 0.02);
     } catch { /* no audio: voice and text still work */ }
   }
-  const cue = { listen: () => tone(880, 120), stop: () => tone(440, 120), ok: () => { tone(660, 120); tone(990, 200, 0.13); } };
+  const cue = { listen: () => tone(880, 120), stop: () => tone(440, 120), ok: () => { tone(660, 120); tone(990, 200, 0.13); },
+    bad: () => { tone(300, 160); tone(220, 240, 0.18); } };
 
   // ---------- server ----------
-  async function send(event) {
+  const OFFLINE = { reply: "I could not reach Bol Pay. Check the internet and try again. Nothing was paid.", lang: "en", listen: false, card: null };
+  async function post(path, payload, raw) {
     setBusy(true);
     try {
-      const res = await fetch("/api/turn", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session, event }) });
+      const res = await fetch(path, raw ? { method: "POST", body: payload } :
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
-      session = data.session; store.set("bolpay-session", session);
-      render(data);
-    } catch {
-      render({ reply: "I could not reach Bol Pay. Check the internet and try again. Nothing was paid.", lang: "en", listen: false, card: null });
-    } finally { setBusy(false); }
+      if (data.session) { session = data.session; store.set("bolpay-session", session); }
+      return data;
+    } catch { return null; } finally { setBusy(false); }
   }
+  async function send(event) { render((await post("/api/turn", { session, event })) || OFFLINE); }
 
   function render(data) {
     last = data;
@@ -53,7 +59,9 @@
     el.reply.lang = data.lang === "hi" ? "hi" : "en";
     if (data.history) renderHistory(data.history);
     renderCard(data.card);
-    speakOut(data.reply, data.lang, data.slow, () => { if (data.listen && !data.card?.type?.match(/pin|scan|done|pending/)) listen(); });
+    const t = data.card?.type;
+    const keypad = t === "pin" || t === "setup";
+    speakOut(data.reply, data.lang, data.slow, () => { if (data.listen && !keypad) listen(); });
   }
 
   // ---------- speech out ----------
@@ -63,6 +71,7 @@
     for (const w of want) { const v = voices.find((x) => x.lang.replace("_", "-").startsWith(w)); if (v) return v; }
     return null;
   }
+  let stopSpeaking = () => {};
   function speakOut(text, lang, slow, after) {
     if (!synth || !text) { after && after(); return; }
     synth.cancel();
@@ -91,25 +100,76 @@
     stopSpeaking = () => { done = true; clearTimeout(guard); synth.cancel(); speaking = false; updateButton(); };
     sayPart(0);
   }
-  let stopSpeaking = () => {};
 
   // ---------- speech in ----------
+  function micError(name) {
+    const msg = {
+      NotAllowedError: "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
+      "not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
+      "service-not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
+      NotFoundError: "No microphone found. Plug one in, or use Type instead.",
+      "audio-capture": "No microphone found. Plug one in, or use Type instead.",
+      network: "Voice recognition needs the internet. Check the connection and press Speak again.",
+    }[name];
+    if (msg) { el.mic.textContent = msg; speakOut(msg, "en", false); }
+    return !!msg;
+  }
+
   function listen() {
-    if (!Recognition) { el.input.focus(); return; }
     if (listening) return;
+    if (!canListen()) { document.querySelector(".drawer").open = true; el.input.focus(); return; }
     stopSpeaking();
+    if (useSarvam && Recorder?.supported) listenSarvam(); else listenBrowser();
+  }
+
+  // Sarvam path: record here, transcribe on the server with this user's payee names.
+  async function listenSarvam() {
+    gotResult = false;
+    rec = Recorder.record({ onSpeech: () => { el.heard.textContent = "…"; } });
+    listening = true; updateButton(); cue.listen(); el.heard.textContent = "…";
+    let res;
+    try { res = await rec.done; } catch (e) {
+      listening = false; updateButton(); rec = null;
+      micError(e?.name) || listenBrowser();
+      return;
+    }
+    const cancelled = gotResult;
+    listening = false; rec = null; updateButton();
+    if (cancelled) return;
+    if (!res.spoke) { cue.stop(); send({ type: "no_speech" }); return; }
+    cue.stop(); el.heard.textContent = "…";
+    const data = await post(`/api/listen?session=${encodeURIComponent(session || "")}`, res.wav, true);
+    if (!data) { render(OFFLINE); return; }
+    if (data.fallback) {
+      // Key missing: stop trying Sarvam. Service failed: use the browser recogniser for this turn only.
+      if (data.why === "key not set") { useSarvam = false; showStt(); }
+      el.mic.textContent = "Sarvam did not answer, so the browser's recogniser is listening. Please say it again.";
+      listenBrowser();
+      return;
+    }
+    el.heard.textContent = data.heard || "(nothing)";
+    render(data);
+  }
+
+  // Browser path: Chrome Web Speech, told the payee names where Chrome supports phrase hints.
+  function listenBrowser() {
+    if (!Recognition) { el.input.focus(); return; }
     recog = new Recognition();
     recog.lang = recogLang; recog.interimResults = true; recog.maxAlternatives = 3; recog.continuous = false;
+    const hints = last?.hints || [];
+    if (!phrasesOff && hints.length && "phrases" in recog && window.SpeechRecognitionPhrase) {
+      try { recog.phrases = hints.map((h) => new window.SpeechRecognitionPhrase(h, 5.0)); } catch { phrasesOff = true; }
+    }
     gotResult = false;
-    let spoke = false, heardSoFar = null;
+    let spoke = false, heardSoFar = null, retry = false;
     const submit = (text, alts, conf) => {
       if (gotResult || !text) return;
       gotResult = true; stopListening();
       send({ type: "utterance", text, alternatives: alts, confidence: conf });
     };
     recog.onresult = (e) => {
-      // Rebuild from all results: Chrome sometimes ends a session without ever marking a result final,
-      // so we keep the latest text and submit it on end instead of treating it as silence.
+      // Rebuild from all results: Chrome sometimes ends without marking a result final,
+      // so keep the latest text and submit it on end instead of treating it as silence.
       const res = Array.from(e.results);
       const text = res.map((r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
       const lastRes = res[res.length - 1];
@@ -120,32 +180,29 @@
     };
     recog.onspeechstart = () => { spoke = true; clearTimeout(silenceTimer); hardStop = setTimeout(() => recog && recog.stop(), 12000); };
     recog.onerror = (e) => {
-      const msg = {
-        "not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
-        "service-not-allowed": "Microphone permission is off. Allow it for this site in Chrome, or use Type instead.",
-        "audio-capture": "No microphone found. Plug one in, or use Type instead.",
-        "network": "Voice recognition needs the internet. Check the connection and press Speak again.",
-      }[e.error];
-      if (msg) { gotResult = true; el.mic.textContent = msg; speakOut(msg, "en", false); }
+      if (e.error === "phrases-not-supported") { phrasesOff = true; retry = true; gotResult = true; return; }
+      if (micError(e.error)) gotResult = true;
       // "no-speech" and "aborted" fall through to onend, which reports silence once.
     };
     recog.onend = () => {
+      if (retry) { listening = false; listenBrowser(); return; }
       if (!gotResult && heardSoFar && heardSoFar.text) { submit(heardSoFar.text, heardSoFar.alts, heardSoFar.conf); return; }
       const heardNothing = listening && !gotResult;
       listening = false; updateButton(); clearTimeout(silenceTimer); clearTimeout(hardStop);
       if (heardNothing) { cue.stop(); send({ type: "no_speech" }); }
     };
+    // Nothing heard for 8 seconds after the mic opens counts as silence.
+    recog.onaudiostart = () => { silenceTimer = setTimeout(() => { if (listening && !spoke && recog) recog.stop(); }, 8000); };
     try { recog.start(); } catch { return; }
     listening = true; updateButton(); cue.listen();
     el.heard.textContent = "…";
-    // Nothing heard for 8 seconds after the mic opens counts as silence. (5 s cut off people who pause
-    // before speaking; 8 s is close to Chrome's own limit.)
-    recog.onaudiostart = () => { silenceTimer = setTimeout(() => { if (listening && !spoke && recog) recog.stop(); }, 8000); };
   }
-  let hardStop = null;
+
   function stopListening() {
     clearTimeout(silenceTimer);
-    if (recog && listening) { listening = false; try { recog.stop(); } catch { /* already stopped */ } }
+    if (rec) { rec.stop(); }
+    if (recog && listening) { try { recog.stop(); } catch { /* already stopped */ } }
+    listening = false;
     updateButton();
   }
 
@@ -175,12 +232,17 @@
   document.querySelectorAll(".lang button").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.lang === recogLang));
     b.addEventListener("click", () => {
-      recogLang = b.dataset.lang; store.set("bolpay-lang", recogLang, true);
+      recogLang = b.dataset.lang; store.set("bolpay-lang", recogLang);
       document.querySelectorAll(".lang button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       announce(recogLang === "hi-IN" ? "अब मैं हिंदी में सुनूँगा" : "Now listening in English");
     });
   });
-  el.drop.addEventListener("change", () => send({ type: "settings", simulate_drop: el.drop.checked }));
+  el.network.addEventListener("change", () => send({ type: "settings", network: el.network.value }));
+  el.reset.addEventListener("click", async () => {
+    if (!confirm("Delete this device's demo account, payees and payments, and start again?")) return;
+    started = true; el.network.value = "ok";
+    render((await post("/api/reset", { session })) || OFFLINE);
+  });
 
   function announce(t) { el.sr.textContent = ""; setTimeout(() => { el.sr.textContent = t; }, 50); }
 
@@ -190,24 +252,36 @@
   const UI = {
     en: { speak: "Speak your answer", listening: "Listening… tap to stop", yesPay: "Yes, pay", noCancel: "No, cancel",
       yes: "Yes", no: "No", confirm: "Confirm payment", newPayee: "New payee: not in your saved list", area: "Area",
-      bank: "Bank name", upi: "UPI ID", check: "Check the amount", mean: "Did you mean", more: "More than you usually pay",
-      which: "Which one?", cancel: "Cancel", scan: "Scan a UPI QR code", camera: "Use the camera", demo: "Run the demo scan",
-      pending: "Payment pending", paid: "Paid", to: (n) => `to ${n}`, ref: (r) => `Reference ends ${r}`,
-      again: "Do not pay again. I will tell you when it is confirmed.", done: "Done", pin: "Enter UPI PIN",
+      bank: "Name at the bank", upi: "UPI ID", check: "Check the amount", mean: "Did you mean", more: "More than you usually pay",
+      unverified: "The bank could not confirm this name. Pay only if you trust this code.",
+      which: "Which one?", cancel: "Cancel", scan: "Scan a UPI QR code", addScan: "Add a payee",
+      addHint: "Scan their UPI QR code, or say their UPI ID, for example priya dot sharma at okbank.",
+      camera: "Use the camera", photo: "Choose a photo of the code", demo: "Run the demo scan",
+      pending: "Payment pending", paid: "Paid", reversed: "Payment failed, money returned", to: (n) => `to ${n}`,
+      ref: (r) => `Reference ends ${r}`, balance: (b) => `Demo balance ₹${b}`,
+      again: "Do not pay again. I will tell you when it is confirmed.", done: "Done", pin: "Enter your demo PIN",
       amtTo: (a, n) => `₹${a} to ${n}`, clear: "Clear", del: "Delete", delLabel: "Delete last digit", keypad: "PIN keypad",
-      pay: (a) => `Pay ₹${a}`, digits: (n) => `${n} ${n === 1 ? "digit" : "digits"} entered` },
+      pay: (a) => `Pay ₹${a}`, digits: (n) => `${n} ${n === 1 ? "digit" : "digits"} entered`,
+      setup: "Set up your demo account", setupNote: "Choose a 4-digit demo PIN. Do not use your real UPI PIN.",
+      setupAgain: "Enter the same 4 digits again.", next: "Next", save: "Save PIN", noCode: "No QR code found in that photo." },
     hi: { speak: "बोलकर जवाब दें", listening: "सुन रहा हूँ… रोकने के लिए दबाएँ", yesPay: "हाँ, भेजो", noCancel: "नहीं, रद्द करो",
       yes: "हाँ", no: "नहीं", confirm: "पेमेंट पक्का करें", newPayee: "नया पेयी: आपकी सूची में नहीं", area: "इलाका",
       bank: "बैंक में नाम", upi: "UPI ID", check: "रकम जाँचें", mean: "क्या आपका मतलब", more: "आम तौर से ज़्यादा रकम",
-      which: "कौन सा?", cancel: "रद्द करें", scan: "UPI QR कोड स्कैन करें", camera: "कैमरा चलाएँ", demo: "डेमो स्कैन चलाएँ",
-      pending: "पेमेंट पेंडिंग", paid: "भेज दिया", to: (n) => `${n} को`, ref: (r) => `रेफरेंस के आखिरी अंक ${r}`,
-      again: "दोबारा मत भेजिए। पक्का होते ही बताऊँगा।", done: "ठीक है", pin: "UPI पिन डालें",
+      unverified: "बैंक यह नाम पक्का नहीं कर पाया। भरोसा हो तभी भेजें।",
+      which: "कौन सा?", cancel: "रद्द करें", scan: "UPI QR कोड स्कैन करें", addScan: "पेयी जोड़ें",
+      addHint: "उनका UPI QR कोड स्कैन करें, या UPI ID बोलें, जैसे priya dot sharma at okbank.",
+      camera: "कैमरा चलाएँ", photo: "कोड की फोटो चुनें", demo: "डेमो स्कैन चलाएँ",
+      pending: "पेमेंट पेंडिंग", paid: "भेज दिया", reversed: "पेमेंट नहीं हुआ, पैसे वापस", to: (n) => `${n} को`,
+      ref: (r) => `रेफरेंस के आखिरी अंक ${r}`, balance: (b) => `डेमो बैलेंस ₹${b}`,
+      again: "दोबारा मत भेजिए। पक्का होते ही बताऊँगा।", done: "ठीक है", pin: "डेमो पिन डालें",
       amtTo: (a, n) => `₹${a}, ${n} को`, clear: "मिटाएँ", del: "पीछे", delLabel: "आखिरी अंक हटाएँ", keypad: "पिन कीपैड",
-      pay: (a) => `₹${a} भेजें`, digits: (n) => `${n} अंक डाले गए` },
+      pay: (a) => `₹${a} भेजें`, digits: (n) => `${n} अंक डाले गए`,
+      setup: "डेमो खाता बनाएँ", setupNote: "4 अंकों का डेमो पिन चुनें। अपना असली UPI पिन मत डालिए।",
+      setupAgain: "वही 4 अंक फिर से डालें।", next: "आगे", save: "पिन सेव करें", noCode: "इस फोटो में QR कोड नहीं मिला।" },
   };
   const L = () => UI[last?.lang === "hi" ? "hi" : "en"];
   // Cards cover the big Speak button, so each card that waits for an answer gets its own.
-  const speakBtn = () => (Recognition ? `<button class="btn btn-plain" data-act="speak">${L().speak}</button>` : "");
+  const speakBtn = () => (canListen() ? `<button class="btn btn-plain" data-act="speak">${L().speak}</button>` : "");
   function yesNo(yes = L().yesPay, no = L().noCancel) {
     return `<div class="actions">${speakBtn()}<button class="btn btn-yes" data-act="yes">${yes}</button>
       <button class="btn btn-no" data-act="no">${no}</button></div>`;
@@ -216,6 +290,7 @@
   function renderCard(card) {
     clearTimeout(pendingTimer);
     if (!card) { closeSheet(); return; }
+    stopCamera();
     const t = card.type;
     let html = "";
     const u = L();
@@ -224,7 +299,7 @@
       html = `<h2 id="sheet-title">${u.confirm}</h2>
         <p class="big-amount">₹${esc(card.amount)}</p>
         <p class="who">${esc(card.name)}</p>
-        ${card.is_new ? `<p class="flag">${u.newPayee}</p>` : ""}
+        ${card.verified === false ? `<p class="flag">${u.unverified}</p>` : card.is_new ? `<p class="flag">${u.newPayee}</p>` : ""}
         <dl class="facts"><dt>${u.area}</dt><dd>${esc(card.area)}</dd><dt>${u.bank}</dt><dd>${esc(card.reg)}</dd>
           <dt>${u.upi}</dt><dd>${esc(card.upi)}</dd></dl>${yesNo()}`;
     } else if (t === "yesno") {
@@ -235,31 +310,38 @@
       html = `<h2 id="sheet-title">${u.which}</h2>` + card.options.map((o) =>
         `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><b>${esc(o.name)}</b>
           <span>${esc(o.area)} · ${esc(o.last)}</span></button>`).join("") +
-        `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
+        `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">${u.cancel}</button></div>`;
     } else if (t === "pin") {
-      html = pinHtml(card);
+      html = keypadHtml(u.pin, esc(u.amtTo(card.amount, card.reg)), card.error, esc(u.pay(card.amount)));
+    } else if (t === "setup") {
+      html = keypadHtml(u.setup, u.setupNote, last?.state === "setup" && /match|अलग/.test(last.reply || "") ? last.reply : "", u.next);
     } else if (t === "scan") {
-      html = `<h2 id="sheet-title">${u.scan}</h2>
+      const add = card.mode === "add";
+      html = `<h2 id="sheet-title">${add ? u.addScan : u.scan}</h2>${add ? `<p class="who">${u.addHint}</p>` : ""}
         <div class="viewfinder" id="vf"><div class="qr"></div><div class="frame"></div></div>
-        <div class="actions">
-          ${"BarcodeDetector" in window ? `<button class="btn btn-plain" data-act="camera">${u.camera}</button>` : ""}
+        <div class="actions">${add ? speakBtn() : ""}
+          <button class="btn btn-plain" data-act="camera">${u.camera}</button>
+          <label class="btn btn-plain file-btn">${u.photo}<input type="file" accept="image/*" capture="environment" id="qr-photo"></label>
           <button class="btn btn-plain" data-act="demo-scan">${u.demo}</button>
-          <button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
-    } else if (t === "done" || t === "pending") {
-      const pend = t === "pending";
-      html = `<div class="result"><div class="tick ${pend ? "pending" : ""}" aria-hidden="true">${pend ? "…" : "✓"}</div>
-        <h2 id="sheet-title">${pend ? u.pending : u.paid}</h2>
+          <button class="btn btn-no" data-act="cancel">${u.cancel}</button></div>`;
+    } else if (t === "done" || t === "pending" || t === "reversed") {
+      const pend = t === "pending", rev = t === "reversed";
+      html = `<div class="result"><div class="tick ${pend ? "pending" : rev ? "failed" : ""}" aria-hidden="true">${pend ? "…" : rev ? "↩" : "✓"}</div>
+        <h2 id="sheet-title">${pend ? u.pending : rev ? u.reversed : u.paid}</h2>
         <p class="big-amount">₹${esc(card.amount)}</p><p class="who">${esc(u.to(card.reg))}</p>
-        <p>${esc(u.ref(card.ref))}</p>${pend ? `<p class="flag">${u.again}</p>` : ""}</div>
-        <div class="actions"><button class="btn btn-plain" data-act="close">${u.done}</button></div>`;
+        <p>${esc(u.ref(card.ref))}</p>${card.balance ? `<p>${esc(u.balance(card.balance))}</p>` : ""}
+        ${pend ? `<p class="flag">${u.again}</p>` : ""}</div>
+        <div class="actions">${card.save ? speakBtn() : ""}<button class="btn btn-plain" data-act="close">${u.done}</button></div>`;
       if (pend) pendingTimer = setTimeout(() => send({ type: "check_pending" }), 6000);
-      else cue.ok();
+      else if (rev) cue.bad(); else cue.ok();
     }
     el.body.innerHTML = html;
     el.sheet.hidden = false;
     document.body.style.overflow = "hidden";
     const title = $("sheet-title"); if (title) { title.tabIndex = -1; title.focus(); }
-    if (t === "pin") wirePin(card);
+    if (t === "pin") wireKeypad((pin) => post("/api/pin", { session, pin }).then((d) => render(d || OFFLINE)), card.error);
+    if (t === "setup") wireSetup();
+    if (t === "scan") $("qr-photo").addEventListener("change", photoScan);
   }
 
   function closeSheet() {
@@ -271,47 +353,68 @@
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.choice) { stopListening(); send({ type: "choice", index: Number(b.dataset.choice) }); return; }
     const act = b.dataset.act;
-    if (act === "yes" || act === "no" || act === "cancel") { stopListening(); send({ type: act }); }
-    else if (act === "close") { closeSheet(); el.speak.focus(); }
+    if (act === "yes" || act === "no" || act === "cancel") { gotResult = true; stopListening(); send({ type: act }); }
+    else if (act === "close") {
+      gotResult = true; stopListening(); closeSheet(); el.speak.focus();
+      if (last?.state === "offer_save") send({ type: "no" });   // closing the card means "do not save"
+    }
     else if (act === "speak") { if (listening) { gotResult = true; stopListening(); } else listen(); }
     else if (act === "demo-scan") demoScan();
     else if (act === "camera") cameraScan();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !el.sheet.hidden && last?.card?.type !== "done") send({ type: "cancel" });
+    const t = last?.card?.type;
+    if (e.key === "Escape" && !el.sheet.hidden && !["done", "reversed", "setup"].includes(t)) send({ type: "cancel" });
   });
 
-  // ---------- PIN keypad ----------
-  function pinHtml(card) {
-    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("");
+  // ---------- PIN keypad (payment and set-up) ----------
+  function keypadHtml(title, sub, error, action) {
     const u = L();
-    return `<h2 id="sheet-title">${u.pin}</h2>
-      <p class="who">${esc(u.amtTo(card.amount, card.reg))}</p>
+    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("");
+    const cancel = last?.card?.type === "pin" ? `<button class="btn btn-no" data-act="cancel">${u.cancel}</button>` : "";
+    return `<h2 id="sheet-title">${title}</h2>
+      <p class="who" id="pin-sub">${sub}</p>
+      <p class="flag" id="pin-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
       <div class="dots" id="dots" aria-hidden="true"></div>
       <div class="keypad" role="group" aria-label="${u.keypad}">${keys}
         <button class="key wide" data-key="clear">${u.clear}</button><button class="key" data-key="0">0</button>
         <button class="key wide" data-key="back" aria-label="${u.delLabel}">${u.del}</button></div>
-      <div class="actions"><button class="btn key-pay" id="pin-pay" disabled>${esc(u.pay(card.amount))}</button>
-        <button class="btn btn-no" data-act="cancel">${L().cancel}</button></div>`;
+      <div class="actions"><button class="btn key-pay" id="pin-pay" disabled>${action}</button>${cancel}</div>`;
   }
-  function wirePin() {
-    let pin = "";   // lives only in this closure; never sent, never stored
+  // onDone(pin) gets the digits once; they live only in this closure until then.
+  function wireKeypad(onDone, error) {
+    let pin = "";
     const dots = $("dots"), pay = $("pin-pay");
     const draw = () => {
-      const n = Math.max(4, pin.length > 4 ? 6 : 4);
-      dots.innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < pin.length ? "on" : ""}"></i>`).join("");
-      pay.disabled = !(pin.length === 4 || pin.length === 6);
+      dots.innerHTML = Array.from({ length: 4 }, (_, i) => `<i class="${i < pin.length ? "on" : ""}"></i>`).join("");
+      pay.disabled = pin.length !== 4;
     };
     draw();
+    if (error) { cue.bad(); }
     el.body.querySelector(".keypad").addEventListener("click", (e) => {
       const k = e.target.closest("[data-key]")?.dataset.key; if (!k) return;
-      if (k === "clear") pin = ""; else if (k === "back") pin = pin.slice(0, -1); else if (pin.length < 6) pin += k;
+      if (k === "clear") pin = ""; else if (k === "back") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;
       tone(520, 40, 0, "square", 0.05);
       // Announce how many digits, never which digits: someone nearby may be listening.
       announce(L().digits(pin.length));
       draw();
+      if (pin.length === 4) pay.focus();
     });
-    pay.addEventListener("click", () => { pin = ""; send({ type: "pin_ok" }); });
+    pay.addEventListener("click", () => { const p = pin; pin = ""; draw(); pay.disabled = true; onDone(p); });
+    return { reset: () => { pin = ""; draw(); } };
+  }
+  function wireSetup() {
+    let first = null;
+    const pad = wireKeypad((p) => {
+      if (first === null) {
+        first = p; pad.reset();
+        $("pin-sub").textContent = L().setupAgain; $("pin-error").hidden = true; $("pin-pay").textContent = L().save;
+        speakOut(L().setupAgain, last?.lang, false);
+        return;
+      }
+      const a = first; first = null;
+      post("/api/setup", { session, pin: a, confirm: p }).then((d) => render(d || OFFLINE));
+    });
   }
 
   // ---------- QR scan ----------
@@ -319,46 +422,86 @@
   let cam = null, scanning = false;
   function demoScan() {
     if (scanning) return; scanning = true;
+    gotResult = true; stopListening();
     const vf = $("vf"); if (vf) vf.classList.add("locking");
     // Rising beep as the code moves to the centre, then a lock sound.
     for (let i = 0; i < 8; i++) tone(420 + i * 90, 90, i * 0.3);
     setTimeout(() => { tone(1250, 260); scanning = false; send({ type: "scanned", qr: DEMO_QR }); }, 2600);
   }
+  // BarcodeDetector where the browser has it (Android Chrome); jsQR everywhere else (desktop Chrome on Windows).
+  let detector = null;
+  function findQr(source, w, h) {
+    if (detector) return detector.detect(source).then((c) => c[0] && { raw: c[0].rawValue, box: c[0].boundingBox });
+    if (!window.jsQR) return Promise.resolve(null);
+    const cv = findQr.cv || (findQr.cv = document.createElement("canvas"));
+    const scale = Math.min(1, 640 / Math.max(w, h));
+    cv.width = Math.round(w * scale); cv.height = Math.round(h * scale);
+    const g = cv.getContext("2d", { willReadFrequently: true });
+    g.drawImage(source, 0, 0, cv.width, cv.height);
+    const code = window.jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+    if (!code) return Promise.resolve(null);
+    const xs = [code.location.topLeftCorner.x, code.location.bottomRightCorner.x], ys = [code.location.topLeftCorner.y, code.location.bottomRightCorner.y];
+    return Promise.resolve({ raw: code.data, box: { x: Math.min(...xs) / scale, y: Math.min(...ys) / scale,
+      width: Math.abs(xs[1] - xs[0]) / scale, height: Math.abs(ys[1] - ys[0]) / scale } });
+  }
+  function setupDetector() {
+    try { if ("BarcodeDetector" in window) detector = new window.BarcodeDetector({ formats: ["qr_code"] }); } catch { detector = null; }
+  }
   async function cameraScan() {
+    gotResult = true; stopListening();
+    setupDetector();
     try {
-      const detector = new window.BarcodeDetector({ formats: ["qr_code"] });
       cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
       const vf = $("vf"); vf.innerHTML = `<video playsinline muted></video><div class="frame"></div>`;
       const video = vf.querySelector("video"); video.srcObject = cam; await video.play();
       let lastBeep = 0;
       const loop = async () => {
         if (!cam) return;
-        const codes = await detector.detect(video).catch(() => []);
-        if (codes.length) {
-          const b = codes[0].boundingBox, cx = (b.x + b.width / 2) / video.videoWidth, cy = (b.y + b.height / 2) / video.videoHeight;
+        const code = await findQr(video, video.videoWidth, video.videoHeight).catch(() => null);
+        if (code) {
+          const b = code.box, cx = (b.x + b.width / 2) / video.videoWidth, cy = (b.y + b.height / 2) / video.videoHeight;
           const off = Math.min(1, Math.hypot(cx - 0.5, cy - 0.5) * 2);
-          if (off < 0.18) { tone(1250, 260); const qr = codes[0].rawValue; stopCamera(); send({ type: "scanned", qr }); return; }
+          // Beeps rise as the code nears the centre, so a blind user can aim the phone by ear.
+          if (off < 0.25) { tone(1250, 260); stopCamera(); send({ type: "scanned", qr: code.raw }); return; }
           if (performance.now() - lastBeep > 350) { tone(1100 - off * 700, 80); lastBeep = performance.now(); }
         }
-        requestAnimationFrame(loop);
+        setTimeout(() => requestAnimationFrame(loop), detector ? 0 : 120);
       };
       loop();
-    } catch { announce("The camera is not available. Running the demo scan."); demoScan(); }
+    } catch { announce("The camera is not available. Choose a photo of the code, or run the demo scan."); }
+  }
+  async function photoScan(e) {
+    const f = e.target.files?.[0]; if (!f) return;
+    setupDetector();
+    try {
+      const img = await createImageBitmap(f);
+      const code = await findQr(img, img.width, img.height);
+      if (code) { tone(1250, 260); send({ type: "scanned", qr: code.raw }); return; }
+    } catch { /* unreadable image */ }
+    announce(L().noCode); speakOut(L().noCode, last?.lang, false);
   }
   function stopCamera() { if (cam) { cam.getTracks().forEach((t) => t.stop()); cam = null; } }
 
   // ---------- history and status ----------
   function renderHistory(rows) {
+    const label = { pending: " pending", reversed: " returned" };
     el.history.innerHTML = rows.map((r) => `<li><span>${esc(r.name)}<small>${esc(r.area)} · ${esc(r.when)}</small></span>
-      <span class="amt ${r.status === "pending" ? "pending" : ""}">₹${esc(r.amount)}${r.status === "pending" ? " pending" : ""}</span></li>`).join("");
+      <span class="amt ${r.status !== "success" ? "pending" : ""}">₹${esc(r.amount)}${label[r.status] || ""}</span></li>`).join("");
   }
-  fetch("/api/status").then((r) => r.json()).then((s) => { el.ai.textContent = s.ai; }).catch(() => { el.ai.textContent = ""; });
-  if (!Recognition) {
+  function showStt() {
+    el.stt.textContent = useSarvam ? "Speech: Sarvam, told your payee names" :
+      Recognition ? "Speech: the browser's recogniser (Sarvam key not set)" : "";
+  }
+  fetch("/api/status").then((r) => r.json()).then((s) => {
+    el.ai.textContent = s.ai; useSarvam = !!s.stt_key_set; showStt();
+  }).catch(() => { el.ai.textContent = ""; });
+  if (!Recognition && !Recorder?.supported) {
     el.mic.textContent = "Voice input is not supported in this browser. Use Chrome or Edge, or Type instead.";
     document.querySelector(".drawer").open = true;
   }
   if (synth) synth.onvoiceschanged = () => synth.getVoices();
-  send({ type: "settings", simulate_drop: false }).then(() => {
+  post("/api/turn", { session, event: { type: "settings", network: "ok" } }).then((d) => {
+    if (d) { last = d; if (d.history) renderHistory(d.history); }
     el.reply.textContent = "Press Speak, then say who to pay and how much.";
   });
 })();

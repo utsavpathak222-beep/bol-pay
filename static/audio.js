@@ -1,0 +1,69 @@
+// Records one spoken turn as 16 kHz mono WAV for POST /api/listen (Sarvam).
+// Stops by itself: 1.2 s of quiet after speech, 8 s with no speech at all, or 12 s in total.
+(() => {
+  "use strict";
+  const RATE = 16000, QUIET_MS = 1200, NO_SPEECH_MS = 8000, MAX_MS = 12000;
+  const supported = !!(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+
+  function toWav(chunks, inRate) {
+    const n = chunks.reduce((a, c) => a + c.length, 0);
+    const all = new Float32Array(n);
+    let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+    // Average-down to 16 kHz (a crude low-pass, good enough for speech).
+    const ratio = inRate / RATE, outLen = Math.floor(n / ratio);
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio));
+      let s = 0; for (let j = a; j < b; j++) s += all[j];
+      const v = Math.max(-1, Math.min(1, s / Math.max(1, b - a)));
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    const buf = new ArrayBuffer(44 + pcm.length * 2), d = new DataView(buf);
+    const str = (p, s) => { for (let i = 0; i < s.length; i++) d.setUint8(p + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); d.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, RATE, true);
+    d.setUint32(28, RATE * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); str(36, "data");
+    d.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  // record({onSpeech}) -> {done: Promise<{wav: Blob|null, spoke: bool}>, stop()}
+  // Rejects with the getUserMedia error (e.g. NotAllowedError) if the mic is blocked.
+  function record({ onSpeech } = {}) {
+    let stopFn = () => {};
+    const done = (async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      // ScriptProcessor is old but works in every browser we target without a separate worklet file.
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      const t0 = performance.now();
+      let spoke = false, lastLoud = t0, noise = 0.004, finished = false;
+      return await new Promise((resolve) => {
+        const finish = () => {
+          if (finished) return; finished = true;
+          proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close();
+          resolve({ wav: spoke ? toWav(chunks, ctx.sampleRate) : null, spoke });
+        };
+        stopFn = finish;
+        proc.onaudioprocess = (e) => {
+          const x = e.inputBuffer.getChannelData(0);
+          chunks.push(new Float32Array(x));
+          let sum = 0; for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
+          const rms = Math.sqrt(sum / x.length), now = performance.now();
+          if (!spoke) noise = noise * 0.9 + Math.min(rms, 0.02) * 0.1;   // learn the room's noise floor
+          const loud = rms > Math.max(0.012, noise * 3);
+          if (loud) { lastLoud = now; if (!spoke) { spoke = true; onSpeech && onSpeech(); } }
+          if ((spoke && now - lastLoud > QUIET_MS) || (!spoke && now - t0 > NO_SPEECH_MS) || now - t0 > MAX_MS) finish();
+        };
+        src.connect(proc); proc.connect(ctx.destination);
+      });
+    })();
+    return { done, stop: () => stopFn() };
+  }
+
+  window.BolRecorder = { supported, record };
+})();

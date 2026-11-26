@@ -142,6 +142,15 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding-bottom
 .tick { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; font-size: 4rem;
   background: var(--yes); color: var(--yes-ink); }
 .tick.pending { background: var(--warn); color: #2A1A00; }
+.tick.failed { background: var(--no); color: #FFFFFF; }
+.file-btn { position: relative; display: inline-grid; place-items: center; cursor: pointer; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.file-btn:focus-within { outline: 4px solid var(--focus); outline-offset: 3px; }
+.net { display: grid; gap: 6px; margin-top: 4px; }
+.net select { font: inherit; font-size: 1.1rem; padding: 10px; border-radius: 12px; border: 2px solid var(--line);
+  background: var(--panel); color: var(--ink); }
+.reset-btn { margin-top: 14px; font: inherit; font-size: 1.05rem; padding: 10px 14px; border-radius: 12px;
+  border: 2px solid var(--no); background: transparent; color: var(--ink); cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   .speak.listening .rings i { animation: none; opacity: 0.6; transform: scale(1.4); }

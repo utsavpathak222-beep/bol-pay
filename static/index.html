@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#102A43">
   <title>Bol Pay</title>
-  <meta name="description" content="Pay by UPI by speaking. A voice-first prototype for blind and low-vision users. Demo only: mock payees, no real money.">
+  <meta name="description" content="Pay by UPI by speaking. A voice-first prototype for blind and low-vision users. Demo only: a test bank with demo money, no real payments.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
 </head>
 <body>
   <a class="skip" href="#speak">Skip to the Speak button</a>
@@ -22,7 +25,7 @@
     </div>
   </header>
 
-  <p class="demo-note">Demo: mock payees, simulated payments. No real money moves.</p>
+  <p class="demo-note">Demo: a test bank with demo money. No real money moves.</p>
 
   <main id="main">
     <section class="talk" aria-label="Conversation">
@@ -54,9 +57,16 @@
 
     <details class="drawer">
       <summary>Demo settings</summary>
-      <label class="check"><input type="checkbox" id="drop"> Simulate a network drop during payment</label>
+      <label class="net" for="network">Bank network (demo)
+        <select id="network">
+          <option value="ok">Normal</option>
+          <option value="drop_success">Times out, then goes through</option>
+          <option value="drop_reversal">Times out, then fails and money returns</option>
+        </select></label>
       <p class="status" id="ai-status">Checking AI fallback…</p>
+      <p class="status" id="stt-status"></p>
       <p class="status" id="mic-status"></p>
+      <button type="button" class="reset-btn" id="reset">Reset demo account</button>
     </details>
   </main>
 
@@ -66,6 +76,8 @@
   </div>
 
   <div id="sr" class="sr-only" aria-live="assertive"></div>
+  <script src="/static/vendor/jsQR.min.js" defer></script>
+  <script src="/static/audio.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
