@@ -1,0 +1,234 @@
+"""Understands what the user said: amounts in English, Hindi or Hinglish, intents, and the payee name.
+
+Speech recognisers return Latin script (en-IN) or Devanagari (hi-IN), often mixed, so every word list
+below has both spellings. Nothing here guesses silently: the dialogue always reads back what it parsed.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+# word -> value. Multipliers (sau/hundred, hazaar/thousand, lakh) are handled separately.
+NUMBER_WORDS: dict[str, float] = {
+    # English
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
+    "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+    # Hindi, romanised (common spellings from en-IN recognition)
+    "ek": 1, "do": 2, "teen": 3, "tin": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "pach": 5,
+    "chhe": 6, "chhah": 6, "che": 6, "chah": 6, "saat": 7, "sat": 7, "aath": 8, "aat": 8, "nau": 9,
+    "das": 10, "gyarah": 11, "barah": 12, "baarah": 12, "terah": 13, "chaudah": 14, "pandrah": 15,
+    "solah": 16, "satrah": 17, "atharah": 18, "unnis": 19, "bees": 20, "bis": 20, "pachchis": 25,
+    "pachis": 25, "tees": 30, "tis": 30, "chalis": 40, "chaalis": 40, "pachas": 50, "pachaas": 50,
+    "saath": 60, "sattar": 70, "assi": 80, "nabbe": 90, "nabbey": 90,
+    "dedh": 1.5, "dhai": 2.5, "dhaai": 2.5, "adhai": 2.5,
+    # Hindi, Devanagari
+    "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "छः": 6, "सात": 7, "आठ": 8,
+    "नौ": 9, "दस": 10, "ग्यारह": 11, "बारह": 12, "पंद्रह": 15, "बीस": 20, "पच्चीस": 25, "तीस": 30,
+    "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
+    "डेढ़": 1.5, "डेढ": 1.5, "ढाई": 2.5,
+}
+MULTIPLIERS = {
+    "hundred": 100, "sau": 100, "so": 100, "सौ": 100,
+    "thousand": 1000, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "हज़ार": 1000, "हजार": 1000,
+    "lakh": 100000, "lac": 100000, "लाख": 100000,
+}
+MODIFIERS = {"sadhe": 0.5, "saadhe": 0.5, "साढ़े": 0.5, "साढे": 0.5, "paune": -0.25, "पौने": -0.25}
+CONNECTORS = {"and", "aur", "और"}
+# Words that are numbers in Hindi but ordinary words in English or Hindi ("do it", "saath" = with).
+# They count as numbers only next to another number word or a currency word.
+AMBIGUOUS = {"do", "so", "sat", "saath", "nau", "char", "das", "tin", "che", "chah", "pach", "aat", "bis", "tis"}
+CURRENCY = {"rupees", "rupee", "rs", "inr", "rupaye", "rupaiye", "rupay", "rupaya", "rupiya", "rupye",
+            "रुपये", "रुपए", "रुपया", "रूपये", "₹"}
+
+STOP_WORDS = CURRENCY | CONNECTORS | {
+    "pay", "send", "transfer", "give", "to", "please", "plz", "the", "now", "bhejo", "bhej", "bhejna",
+    "bhejiye", "dedo", "de", "do", "dijiye", "karo", "kar", "kardo", "kijiye", "ko", "mujhe", "paisa",
+    "paise", "payment", "pe", "par", "hai", "i", "want", "me", "my", "a", "of", "for", "money",
+    "को", "भेजो", "भेज", "भेजिए", "दो", "दे", "दें", "दीजिए", "करो", "कर", "पेमेंट", "पैसे", "पे", "मुझे", "है",
+}
+
+INTENT_WORDS = {
+    "cancel": {"stop", "cancel", "ruko", "rukiye", "ruk", "band", "रुको", "रुकिए", "रुक", "कैंसल", "बंद", "बस"},
+    "repeat": {"repeat", "dobara", "dubara", "दोबारा", "pardon"},
+    "yes": {"yes", "yeah", "yep", "haan", "han", "haa", "ha", "hanji", "sure", "ok", "okay", "confirm",
+            "correct", "theek", "thik", "हाँ", "हां", "हा", "जी", "ठीक", "कन्फर्म", "सही"},
+    "no": {"no", "nope", "nahi", "nahin", "nai", "na", "mat", "wrong", "galat", "नहीं", "नही", "ना", "मत", "गलत"},
+    "scan": {"scan", "qr", "स्कैन", "क्यूआर", "क्यूआर"},
+    "help": {"help", "madad", "मदद", "सहायता"},
+}
+CHOICE_WORDS = {
+    1: {"one", "1", "first", "ek", "pehla", "pehle", "pahla", "एक", "पहला", "पहले"},
+    2: {"two", "2", "second", "do", "doosra", "dusra", "doosre", "दो", "दूसरा", "दूसरे"},
+    3: {"three", "3", "third", "teen", "teesra", "tisra", "तीन", "तीसरा"},
+}
+HINDI_MARKERS = {"ko", "bhejo", "rupaye", "karo", "haan", "nahi", "kitna", "kitne", "aaj", "ruko", "dobara",
+                 "bolo", "kharch", "kharcha", "pichla", "aakhri", "wala", "wale", "ki", "ka", "hai", "mujhe",
+                 "sau", "hazaar", "dhai", "dedh", "dedo", "bhej", "theek", "ji", "kiya", "kitni"}
+
+
+@dataclass
+class Parsed:
+    text: str
+    tokens: list[str]
+    lang: str
+    amount: float | None = None
+    payee_query: str = ""
+    intents: set[str] = field(default_factory=set)
+
+
+def normalize(text: str) -> str:
+    t = text.translate(DEV_DIGITS).lower().replace("₹", " ₹ ")
+    t = re.sub(r"(?<=\d),(?=\d)", "", t)          # 2,500 -> 2500
+    t = re.sub(r"\brs\.?", " rs ", t)
+    t = re.sub(r"(\d)([^\d\s.])", r"\1 \2", t)      # 250rs -> 250 rs
+    t = re.sub(r"[^\w\sऀ-ॿ.₹]", " ", t)  # keep Devanagari incl. matras
+    t = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", t)       # dots that are not decimals
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def detect_lang(text: str, tokens: list[str]) -> str:
+    if DEVANAGARI.search(text):
+        return "hi"
+    return "hi" if any(t in HINDI_MARKERS for t in tokens) else "en"
+
+
+def _is_num(tok: str) -> bool:
+    return bool(re.fullmatch(r"\d+(\.\d+)?", tok)) or tok in NUMBER_WORDS
+
+
+def _num_value(tok: str) -> float:
+    return float(tok) if re.fullmatch(r"\d+(\.\d+)?", tok) else NUMBER_WORDS[tok]
+
+
+def _run_value(run: list[str]) -> float | None:
+    """Value of a run of number tokens: 'dhai sau' = 250, 'do hazaar paanch sau' = 2500, 'two fifty' = 250."""
+    total, current, mod, used_mult = 0.0, 0.0, 0.0, False
+    for tok in run:
+        if tok in CONNECTORS:
+            continue
+        if tok in MODIFIERS:
+            mod = MODIFIERS[tok]
+        elif tok in MULTIPLIERS:
+            m = MULTIPLIERS[tok]
+            if m == 100:
+                current = (current or 1) * 100
+                used_mult = True
+            else:
+                total += (current or 1) * m
+                current, used_mult = 0.0, False
+        elif _is_num(tok):
+            v = _num_value(tok) + mod
+            mod = 0.0
+            if 0 < current < 10 and 20 <= v < 100 and not used_mult:
+                current = current * 100 + v   # "two fifty" said as a price
+            else:
+                current += v
+        else:
+            return None
+    value = total + current
+    return value if value > 0 else None
+
+
+def find_amount(tokens: list[str]) -> tuple[float | None, tuple[int, int] | None]:
+    """Return (amount, (start, end)) of the best number run; prefer a run next to a currency word."""
+    runs: list[tuple[int, int]] = []
+    i = 0
+    numeric = lambda t: _is_num(t) or t in MULTIPLIERS or t in MODIFIERS
+    while i < len(tokens):
+        if numeric(tokens[i]):
+            j = i
+            while j + 1 < len(tokens) and (numeric(tokens[j + 1]) or
+                                           (tokens[j + 1] in CONNECTORS and j + 2 < len(tokens) and numeric(tokens[j + 2]))):
+                j += 1
+            runs.append((i, j + 1))
+            i = j + 1
+        else:
+            i += 1
+
+    def near_currency(s: int, e: int) -> bool:
+        return (e < len(tokens) and tokens[e] in CURRENCY) or (s > 0 and tokens[s - 1] in CURRENCY)
+
+    good = []
+    for s, e in runs:
+        run = tokens[s:e]
+        if len(run) == 1 and run[0] in AMBIGUOUS and not near_currency(s, e):
+            continue  # "do" alone is a verb, not 2
+        value = _run_value(run)
+        if value is not None:
+            good.append((near_currency(s, e), s, e, value))
+    if not good:
+        return None, None
+    good.sort(key=lambda g: (not g[0], g[1]))
+    _, s, e, value = good[0]
+    return round(value, 2), (s, e)
+
+
+def find_choice(tokens: list[str]) -> int | None:
+    for n, words in CHOICE_WORDS.items():
+        if any(t in words for t in tokens):
+            return n
+    return None
+
+
+def find_intents(text: str, tokens: list[str]) -> set[str]:
+    found = {name for name, words in INTENT_WORDS.items() if any(t in words for t in tokens)}
+    joined = " " + " ".join(tokens) + " "
+    if "phir se" in joined or "फिर से" in joined or "kya bola" in joined:
+        found.add("repeat")
+    if ("today" in tokens or "aaj" in tokens or "आज" in tokens) and any(
+            w in tokens for w in ("spend", "spent", "kharch", "kharcha", "kitna", "kitne", "खर्च", "कितना", "कितने", "खर्चा")):
+        found.add("spend_today")
+    if any(p in joined for p in (" last payment ", " last paid ", " pichla ", " pichhla ", " aakhri ", " akhri ",
+                                 " पिछला ", " पिछली ", " आखिरी ", " आख़िरी ", " last transaction ")):
+        found.add("last_payment")
+    return found
+
+
+def payee_query(tokens: list[str], amount_span: tuple[int, int] | None) -> str:
+    keep = [t for i, t in enumerate(tokens)
+            if not (amount_span and amount_span[0] <= i < amount_span[1]) and t not in STOP_WORDS]
+    return " ".join(keep).strip()
+
+
+def parse(text: str) -> Parsed:
+    norm = normalize(text)
+    tokens = norm.split()
+    amount, span = find_amount(tokens)
+    return Parsed(text=text, tokens=tokens, lang=detect_lang(text, tokens), amount=amount,
+                  payee_query=payee_query(tokens, span), intents=find_intents(norm, tokens))
+
+
+ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+
+def number_to_words(n: int) -> str:
+    """Indian-style English words: 125000 -> 'one lakh twenty five thousand'."""
+    if n == 0:
+        return "zero"
+    parts = []
+    for size, name in ((10000000, "crore"), (100000, "lakh"), (1000, "thousand"), (100, "hundred")):
+        if n >= size:
+            parts.append(f"{number_to_words(n // size)} {name}")
+            n %= size
+    if n >= 20:
+        parts.append(TENS[n // 10] + (f" {ONES[n % 10]}" if n % 10 else ""))
+    elif n:
+        parts.append(ONES[n])
+    return " ".join(parts)
+
+
+def amount_readback(amount: float) -> str:
+    """'two hundred fifty, 2-5-0': words and digits, so a misheard amount is caught."""
+    whole = int(amount)
+    words = number_to_words(whole)
+    paise = round((amount - whole) * 100)
+    if paise:
+        words += f" and {number_to_words(paise)} paise"
+    return f"{words}, {'-'.join(str(whole))}"

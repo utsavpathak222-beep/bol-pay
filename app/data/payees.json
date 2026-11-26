@@ -1,0 +1,18 @@
+[
+  {"id": "p1", "name": "Sharma General Store", "area": "Lajpat Nagar", "registered_name": "Rakesh Sharma", "upi": "sharmastore.lajpat@okbank",
+   "aliases": ["sharma ji ki dukaan", "sharmaji store", "sharma store", "sharma ji", "शर्मा जनरल स्टोर", "शर्मा जी की दुकान", "शर्मा स्टोर"]},
+  {"id": "p2", "name": "Sharma General Store", "area": "Saket", "registered_name": "Pooja Sharma", "upi": "sharmagen.saket@okbank",
+   "aliases": ["sharma ji ki dukaan", "sharmaji store", "sharma store", "sharma ji", "शर्मा जनरल स्टोर", "शर्मा जी की दुकान", "शर्मा स्टोर"]},
+  {"id": "p3", "name": "Gupta Dairy", "area": "Lajpat Nagar", "registered_name": "Mohan Gupta", "upi": "guptadairy@okbank",
+   "aliases": ["doodhwala", "doodh wale", "milkman", "milk", "gupta ji", "गुप्ता डेयरी", "दूधवाला", "दूध वाले"]},
+  {"id": "p4", "name": "Raju Auto", "area": "Amar Colony", "registered_name": "Raju Yadav", "upi": "rajuyadav@okbank",
+   "aliases": ["auto wale bhaiya", "auto wala", "raju bhaiya", "auto", "raju", "राजू ऑटो", "ऑटो वाले भैया", "राजू"]},
+  {"id": "p5", "name": "Maa", "area": "Family", "registered_name": "Sunita Verma", "upi": "sunitaverma@okbank",
+   "aliases": ["mummy", "mom", "mother", "maa", "mumma", "माँ", "मां", "मम्मी"]},
+  {"id": "p6", "name": "Apollo Pharmacy", "area": "Defence Colony", "registered_name": "Apollo Pharmacies Limited", "upi": "apollo.defcol@okbank",
+   "aliases": ["medical store", "chemist", "dawai wala", "dawai", "pharmacy", "apollo", "अपोलो फार्मेसी", "दवाई वाला", "मेडिकल स्टोर"]},
+  {"id": "p7", "name": "Anil Kumar", "area": "Neighbour", "registered_name": "Anil Kumar", "upi": "anilkumar@okbank",
+   "aliases": ["anil bhai", "anil", "अनिल", "अनिल भाई", "अनिल कुमार"]},
+  {"id": "p8", "name": "Fresh Fruits Corner", "area": "Lajpat Nagar", "registered_name": "Salim Khan", "upi": "freshfruits@okbank",
+   "aliases": ["fruit wala", "phal wala", "fruits", "salim bhai", "फल वाला", "फ्रूट वाला", "सलीम भाई"]}
+]

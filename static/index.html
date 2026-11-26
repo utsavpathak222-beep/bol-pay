@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102A43">
+  <title>Bol Pay</title>
+  <meta name="description" content="Pay by UPI by speaking. A voice-first prototype for blind and low-vision users. Demo only: mock payees, no real money.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a class="skip" href="#speak">Skip to the Speak button</a>
+
+  <header class="bar">
+    <h1 class="brand">Bol Pay</h1>
+    <div class="lang" role="group" aria-label="Listening language">
+      <button type="button" data-lang="en-IN" aria-pressed="true">English</button>
+      <button type="button" data-lang="hi-IN" aria-pressed="false" lang="hi">हिंदी</button>
+    </div>
+  </header>
+
+  <p class="demo-note">Demo: mock payees, simulated payments. No real money moves.</p>
+
+  <main id="main">
+    <section class="talk" aria-label="Conversation">
+      <p id="reply" class="reply" aria-live="polite">Press Speak, then say who to pay and how much.</p>
+      <p class="heard"><span class="heard-label">You said</span> <span id="heard">…</span></p>
+    </section>
+
+    <button id="speak" class="speak" type="button" aria-describedby="speak-hint">
+      <span class="rings" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="speak-label" id="speak-label">Speak</span>
+      <span class="speak-hint" id="speak-hint">Tap anywhere here and talk. Say “stop” to cancel at any time.</span>
+    </button>
+
+    <details class="drawer">
+      <summary>Type instead</summary>
+      <form id="typed" class="typed">
+        <label for="typed-input">What do you want to do?</label>
+        <div class="typed-row">
+          <input id="typed-input" autocomplete="off" placeholder="e.g. Sharma General Store ko 250 bhejo">
+          <button type="submit">Send</button>
+        </div>
+      </form>
+    </details>
+
+    <details class="drawer">
+      <summary>Recent payments</summary>
+      <ul id="history" class="history"></ul>
+    </details>
+
+    <details class="drawer">
+      <summary>Demo settings</summary>
+      <label class="check"><input type="checkbox" id="drop"> Simulate a network drop during payment</label>
+      <p class="status" id="ai-status">Checking AI fallback…</p>
+      <p class="status" id="mic-status"></p>
+    </details>
+  </main>
+
+  <!-- One full-screen card at a time: confirm, choose, PIN, scan, result -->
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+
+  <div id="sr" class="sr-only" aria-live="assertive"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
