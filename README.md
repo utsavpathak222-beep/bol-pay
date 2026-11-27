@@ -14,6 +14,8 @@ real money moves. Use a demo PIN, never your real UPI PIN.
 
 Live demo: https://bol-pay-321232997426.asia-south1.run.app (Chrome or Edge, allow the microphone).
 
+Demo video (2:57): https://youtu.be/yMNZhgSm22w
+
 ## Run it
 
 ```
@@ -105,7 +107,7 @@ uv sync
 uv run pytest
 ```
 
-124 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation
+133 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation
   (including corrections mid-question and odd answers),
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
 no keys", Sarvam failing and malformed or oversized requests.
