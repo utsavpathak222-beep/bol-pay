@@ -32,6 +32,29 @@ NUMBER_WORDS: dict[str, float] = {
     "चालीस": 40, "पचास": 50, "साठ": 60, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90,
     "डेढ़": 1.5, "डेढ": 1.5, "ढाई": 2.5,
 }
+# The rest of 13 to 99: Hindi has a separate word for each, so they are listed, not built.
+_HI_DEV = ("तेरह चौदह _ सोलह सत्रह अठारह उन्नीस _ इक्कीस बाईस तेईस चौबीस _ छब्बीस सत्ताईस अट्ठाईस उनतीस _ "
+           "इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस _ इकतालीस बयालीस तैंतालीस चवालीस "
+           "पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास _ इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ _ "
+           "इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर _ इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर "
+           "छिहत्तर सतहत्तर अठहत्तर उन्यासी _ इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी _ "
+           "इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे")
+_HI_ROM = ("terah chaudah _ solah satrah atharah unnis _ ikkis bais teis chaubis _ chhabbis sattais atthais untis _ "
+           "ikattis battis taintis chautis paintis chhattis saintis adtis untalis _ iktalis bayalis taintalis chavalis "
+           "paintalis chhiyalis saintalis adtalis unchas _ ikyavan bavan tirpan chauvan pachpan chhappan sattavan "
+           "atthavan unsath _ iksath basath tirsath chausath painsath chhiyasath sarsath adsath unhattar _ ikhattar "
+           "bahattar tihattar chauhattar pachhattar chhihattar sathattar athhattar unasi _ ikyasi bayasi tirasi "
+           "chaurasi pachasi chhiyasi sattasi atthasi navasi _ ikyanve banve tiranve chauranve pachanve chhiyanve "
+           "sattanve atthanve ninyanve")
+for _words in (_HI_DEV, _HI_ROM):
+    for _n, _w in enumerate(_words.split(), start=13):
+        if _w != "_":
+            NUMBER_WORDS.setdefault(_w, _n)
+# Other spellings speech engines produce
+NUMBER_WORDS.update({"ikkees": 21, "baees": 22, "baaees": 22, "chaubees": 24, "chhabbees": 26, "sattaees": 27,
+                     "atthaees": 28, "untees": 29, "iktees": 31, "battees": 32, "tetis": 33, "chauntis": 34,
+                     "pentis": 35, "chhattees": 36, "artis": 38, "artalis": 48, "chauvalis": 44,
+                     "chausat": 64, "pachattar": 75, "अडतीस": 38, "अडतालीस": 48, "सडसठ": 67, "अडसठ": 68})
 MULTIPLIERS = {
     "hundred": 100, "sau": 100, "so": 100, "सौ": 100,
     "thousand": 1000, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "हज़ार": 1000, "हजार": 1000,
@@ -105,6 +128,7 @@ def normalize(text: str) -> str:
     t = text.translate(DEV_DIGITS).lower().replace("₹", " ₹ ")
     t = re.sub(r"(?<=\d),(?=\d)", "", t)          # 2,500 -> 2500
     t = re.sub(r"\brs\.?", " rs ", t)
+    t = re.sub(r"(\d+(?:\.\d+)?)\s?k\b", lambda m: f"{float(m.group(1)) * 1000:g}", t)   # 5k, 1.5k
     t = re.sub(r"(\d)([^\d\s.])", r"\1 \2", t)      # 250rs -> 250 rs
     t = re.sub(r"([a-zऀ-ॣ])(\d)", r"\1 \2", t)      # Saket180 -> Saket 180 (speech engines glue these)
     t = re.sub(r"[।॥]", " ", t)                     # Hindi full stop
@@ -113,10 +137,18 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# English words that show the user switched to English (names, numbers and "yes" do not)
+ENGLISH_MARKERS = {"pay", "send", "what", "how", "my", "the", "much", "please", "payments", "read", "remove",
+                   "add", "speak", "did", "i", "is", "to", "of", "for", "and", "check", "show", "tell", "me"}
+
+
 def detect_lang(text: str, tokens: list[str]) -> str:
     if DEVANAGARI.search(text):
         return "hi"
-    return "hi" if any(t in HINDI_MARKERS for t in tokens) else "en"
+    hindi = [t for t in tokens if t in HINDI_MARKERS]
+    if hindi == ["ji"] * len(hindi) and any(t in ENGLISH_MARKERS for t in tokens):
+        return "en"      # "Pay Sharma ji 100" is English with a polite "ji"
+    return "hi" if hindi else "en"
 
 
 def _is_num(tok: str) -> bool:
@@ -348,6 +380,8 @@ def amount_readback(amount: float) -> str:
     whole = int(amount)
     words = number_to_words(whole)
     paise = round((amount - whole) * 100)
-    if paise:
-        words += f" and {number_to_words(paise)} paise"
-    return f"{words}, {'-'.join(str(whole))}"
+    digits = "-".join(str(whole))
+    if paise:   # "two hundred fifty point five zero, 2-5-0 point 5-0"
+        words += " point " + " ".join(number_to_words(int(c)) for c in f"{paise:02d}")
+        digits += " point " + "-".join(f"{paise:02d}")
+    return f"{words}, {digits}"

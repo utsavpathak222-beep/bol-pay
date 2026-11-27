@@ -11,6 +11,7 @@ Safety rules the code enforces, whatever the user says:
 """
 from __future__ import annotations
 
+import math
 import re
 import time
 import uuid
@@ -21,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import llm
 from .db import DB, Store, now
 from .matcher import match_payee, pick_by_detail
-from .parser import STOP_WORDS, choice_tier, find_choice, parse
+from .parser import ENGLISH_MARKERS, INTENT_WORDS, STOP_WORDS, choice_tier, find_choice, parse
 from .rail import SandboxBank
 from .rail.base import DAILY_LIMIT, LOW_BALANCE, PIN_LOCKED, TXN_LIMIT, WRONG_PIN
 from .replies import amount_fields, fmt_amount, last_paid_text, say, when_text
@@ -33,6 +34,11 @@ COMMANDS = {"balance", "recent", "last_payment", "help", "scan", "add_payee", "r
             "complaint", "spend_today", "month_paid", "slower", "faster"}
 PIN_TTL = 180          # seconds a PIN screen stays open, as UPI apps time out
 WAITING = {"choose", "did_you_mean", "unusual", "confirm", "await_pin", "await_balance_pin", "confirm_remove"}
+YES_NO = INTENT_WORDS["yes"] | INTENT_WORDS["no"]
+# Ways of turning down "save this payee?" that are not names
+SKIP_WORDS = {"skip", "later", "thanks", "thank", "not", "now", "chahiye", "baad", "mein", "abhi", "nahi",
+              "zaroorat", "no", "nope", "बाद", "में", "अभी", "चाहिए", "ज़रूरत", "जरूरत", "रहने", "rehne"}
+REPEAT_FILLER = {"phir", "fir", "se", "फिर", "से"}
 REMOVE_WORDS = {"remove", "delete", "hatao", "hata", "हटाओ", "हटा", "हटाइए", "payee", "from", "list", "saved",
                 "contact", "सूची", "से", "dena", "दो", "do"}
 TEST_PIN = "1234"     # only for Session() built without a database (unit tests)
@@ -105,7 +111,11 @@ class Session:
 
     def _usual(self, pid: str) -> float | None:
         amounts = [t["amount"] for t in self._done_txns() if t["payee_id"] == pid]
-        return sum(amounts) / len(amounts) if len(amounts) >= 2 else None
+        if len(amounts) < 2:
+            return None
+        amounts.sort()   # the median: one big bill should not change what "usual" means
+        mid = len(amounts) // 2
+        return amounts[mid] if len(amounts) % 2 else (amounts[mid - 1] + amounts[mid]) / 2
 
     # ---------- entry point ----------
     def handle(self, event: dict) -> dict:
@@ -116,6 +126,9 @@ class Session:
                 self._reset("setup")
                 return self._out("setup", card={"type": "setup"}, listen=False)
             self._reset()
+            note = self._settle_due()
+            if note:
+                return self._out(text=note, listen=False)
             return self._out("ready")
         if kind == "settings":
             net = event.get("network")
@@ -147,8 +160,13 @@ class Session:
         if kind == "scanned" and self.state in ("await_scan", "add_wait"):
             return self._scanned(str(event.get("qr", "")))
         if kind == "utterance":
-            alts = [str(a) for a in (event.get("alternatives") or [])[:3]]
-            return self._utterance(self._best_text(str(event.get("text", "")), alts))
+            note = self._settle_due()
+            alts = [str(a)[:300] for a in (event.get("alternatives") or [])[:3]]
+            out = self._utterance(self._best_text(str(event.get("text", ""))[:300], alts))
+            if note:   # tell them first that the earlier pending payment has settled
+                out = {**out, "reply": f"{note} {out['reply']}"}
+                self.last = {**self.last, "reply": out["reply"]}
+            return out
         return dict(self.last) if self.last else self._out("ready")
 
     def _best_text(self, text: str, alts: list[str]) -> str:
@@ -175,15 +193,20 @@ class Session:
     def _utterance(self, text: str, button: str | None = None) -> dict:
         self.no_speech = 0
         p = parse(text)
-        if not button and p.tokens:
+        # A one-word answer ("Saket", "500", "yes") keeps the language of the conversation.
+        if not button and p.tokens and (p.lang == "hi" or any(t in ENGLISH_MARKERS for t in p.tokens)):
             self.lang = p.lang
         intents = {button} if button in ("yes", "no", "cancel") else p.intents
 
         if "repeat" in intents and self.last:
-            return {**self.last, "slow": True}
+            if p.amount is None and not p.vpa and not p.mobile:
+                return {**self.last, "slow": True}
+            # "Raju ko dobara 500 bhejo": "again" inside a new request is not "repeat that"
+            intents = intents - {"repeat"}
+            p.payee_query = " ".join(t for t in p.payee_query.split()
+                                     if t not in INTENT_WORDS["repeat"] and t not in REPEAT_FILLER)
         if "cancel" in intents:
-            self._reset()
-            return self._out("cancelled", listen=False)
+            return self._cancel()
 
         if self.state in ("await_payee", "await_amount") and intents & COMMANDS:
             self._reset()          # "pay..." then "what is my balance": answer the new question
@@ -200,6 +223,8 @@ class Session:
         if "spend_today" in intents:
             return self._spend_today()
         if "balance" in intents:
+            if self.rail.pin_locked(self.id):
+                return self._out("pin_locked", listen=False)
             self.state, self.pin_at = "await_balance_pin", time.time()
             return self._out("balance_pin", card={"type": "pin", "mode": "balance"}, listen=False)
         if "complaint" in intents:
@@ -230,6 +255,9 @@ class Session:
             self.state = "await_scan"
             return self._out("scan_start", card={"type": "scan"}, listen=False)
 
+        yn = INTENT_WORDS["yes"] | INTENT_WORDS["no"] | {"ji", "bilkul", "please"}
+        if p.tokens and all(t in yn for t in p.tokens) and "pay" not in p.tokens:
+            return self._out("nothing_waiting")      # a stray "yes" after the question was already closed
         amount, query = p.amount, p.payee_query
         if amount is None and not query and llm.key_set():
             ai = llm.extract(p.text) or {}
@@ -288,6 +316,9 @@ class Session:
         return self._continue()
 
     def _in_did_you_mean(self, p, intents) -> dict:
+        changed = self._correction(p, intents)
+        if changed:
+            return changed
         if "yes" in intents and "no" not in intents:
             self.draft.payee = self.draft.candidates[0]
             return self._continue()
@@ -298,6 +329,9 @@ class Session:
         return self._out("yes_or_no", card=self.last.get("card"))
 
     def _in_unusual(self, p, intents) -> dict:
+        changed = self._correction(p, intents)
+        if changed:
+            return changed
         if "yes" in intents and "no" not in intents:
             self.draft.warned = True
             return self._continue()
@@ -307,7 +341,13 @@ class Session:
         return self._out("yes_or_no", card=self.last.get("card"))
 
     def _in_confirm(self, p, intents) -> dict:
+        changed = self._correction(p, intents)
+        if changed:
+            return changed
         if "yes" in intents and "no" not in intents:
+            if self.rail.pin_locked(self.id):       # say so now, not after they type the PIN
+                self._reset()
+                return self._out("pin_locked", listen=False)
             self.state, self.pin_at = "await_pin", time.time()
             return self._out("pin", listen=False, card=self._pin_card())
         if "no" in intents:
@@ -335,19 +375,33 @@ class Session:
         return self._out("setup_wait", card={"type": "setup"}, listen=False)
 
     def _in_await_scan(self, p, intents) -> dict:
+        if intents & (COMMANDS - {"scan"}) or p.mobile or self._names_payee(p):
+            self._reset()
+            return self._in_ready(p, intents)
         if p.amount and self.draft.amount is None:
             self.draft.amount = p.amount
         if p.vpa:
             return self._by_vpa(p.vpa)
         return self._out("scan_start", card={"type": "scan"}, listen=False)
 
+    def _names_payee(self, p) -> bool:
+        """True when the words name a saved payee: "pay Gupta Dairy 60" said while the camera is open."""
+        words = [t for t in p.payee_query.split() if t not in YES_NO and t not in STOP_WORDS]
+        return bool(words) and match_payee(" ".join(words), self.payees).kind != "none"
+
     def _in_add_wait(self, p, intents) -> dict:
+        if intents & (COMMANDS - {"add_payee", "scan"}) or p.amount is not None or p.mobile:
+            self._reset()
+            return self._in_ready(p, intents)
         if p.vpa:
             return self._add_vpa(p.vpa)
         return self._out("add_start", card={"type": "scan", "mode": "add"})
 
     def _in_add_name(self, p, intents) -> dict:
-        return self._save_named(p, intents)
+        if intents & COMMANDS or p.amount is not None or p.vpa or p.mobile:
+            self._reset()
+            return self._in_ready(p, intents)
+        return self._save_named(p, intents, asked_name=True)
 
     def _in_offer_save(self, p, intents) -> dict:
         # The offer is optional: a new request ("kitna paisa hai", "pay Raju 90") skips it instead of
@@ -356,6 +410,37 @@ class Session:
             self._reset()
             return self._in_ready(p, intents)
         return self._save_named(p, intents)
+
+    def _cancel(self) -> dict:
+        if self.state in ("offer_save", "add_name"):      # the payment already went through
+            self._reset()
+            return self._out("not_saved", listen=False)
+        if self.state == "ready":                          # nothing was in progress, so do not say "cancelled"
+            pend = next((t for t in self.txns if t["status"] == "pending"), None)
+            if pend:
+                return self._out("cancel_pending", amount=fmt_amount(pend["amount"]),
+                                 reg=self._name_for(pend)["registered_name"], listen=False)
+            return self._out("nothing_to_cancel", listen=False)
+        self._reset()
+        return self._out("cancelled", listen=False)
+
+    def _correction(self, p, intents) -> dict | None:
+        """At a yes/no question, "pay 40" or "pay Anil instead" changes the request; it is not a yes."""
+        d = self.draft
+        cur = d.payee or (d.candidates[0] if d.candidates else None)
+        if p.vpa or p.mobile:
+            self._reset()
+            return self._in_ready(p, intents - {"yes", "no"})
+        words = [t for t in p.payee_query.split() if t not in YES_NO and t not in STOP_WORDS]
+        if words and cur:
+            m = match_payee(" ".join(words), self.payees)
+            if m.kind != "none" and m.payees and not any(x.get("upi") == cur.get("upi") for x in m.payees):
+                self._reset()
+                return self._in_ready(p, intents - {"yes", "no"})
+        if p.amount is not None and p.amount != d.amount and self.state in ("confirm", "unusual"):
+            d.amount, d.warned = p.amount, False
+            return self._continue()
+        return None
 
     # ---------- steps ----------
     def _resolve_name(self, query: str) -> dict:
@@ -496,6 +581,14 @@ class Session:
         self._reset()
         return self._out(text=paid, listen=False, card=card)
 
+    def _settle_due(self) -> str:
+        """Ask the bank about payments pending for over 6 seconds, so none stays pending if the page was closed."""
+        notes = []
+        for t in self.txns:
+            if t["status"] == "pending" and time.time() - t["ts"].timestamp() >= 6:
+                notes.append(self._check_pending()["reply"])
+        return " ".join(notes)
+
     def _check_pending(self) -> dict:
         pend = [t for t in self.txns if t["status"] == "pending"]
         if not pend:
@@ -535,6 +628,8 @@ class Session:
             am = float(q["am"][0]) if "am" in q else None
         except ValueError:
             pass
+        if am is not None and not (math.isfinite(am) and 0 < am <= UPI_LIMIT):
+            am = None      # a broken or hostile code: ask for the amount instead
         return q["pa"][0].strip().lower(), unquote(q.get("pn", [""])[0]).strip(), am
 
     def _scanned(self, qr: str) -> dict:
@@ -626,12 +721,20 @@ class Session:
         self.state = "add_name"
         return self._out("add_name", vpa=v.vpa, reg=v.name)
 
-    def _save_named(self, p, intents) -> dict:
-        words = [t for t in p.tokens if t not in STOP_WORDS and t not in NAME_FILLER
-                 and t not in ("no", "nahi", "nahin", "नहीं", "ना")]
-        if not words:
+    def _save_named(self, p, intents, asked_name: bool = False) -> dict:
+        words = [t for t in p.tokens if t not in STOP_WORDS and t not in NAME_FILLER and t not in YES_NO]
+        declined = "no" in intents or (p.tokens and "yes" not in intents
+                                       and all(t in SKIP_WORDS | YES_NO | STOP_WORDS for t in p.tokens))
+        if declined:
             self._reset()
             return self._out("not_saved", listen=False)
+        if not words:
+            if "yes" in intents and not asked_name:     # "yes" to "save them?": ask what to call them
+                self.state = "add_name"
+                return self._out("ask_short_name", reg=self.draft.reg or self.draft.payee["registered_name"])
+            self._reset()
+            return self._out("not_saved", listen=False)
+        words = words[:4]
         spoken = " ".join(words)
         name = spoken if re.search(r"[ऀ-ॿ]", spoken) else spoken.title()
         old_id = self.draft.payee["id"]

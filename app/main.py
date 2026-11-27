@@ -25,6 +25,17 @@ ALLOWED = {"start", "utterance", "no_speech", "yes", "no", "cancel", "choice", "
 log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Bol Pay", docs_url=None, redoc_url=None)
+
+
+@app.middleware("http")
+async def revalidate(request: Request, call_next):
+    """Browsers must check for a newer page and scripts each visit (cheap with ETags), so a fix reaches users at once."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    else:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 sessions = Sessions()
 
 
@@ -51,11 +62,23 @@ def status() -> dict:
             "mode": "demo: test bank with demo money, no real payments"}
 
 
+MAX_AUDIO = 2_000_000    # bytes: 12 s of 16 kHz mono WAV is about 400 KB
+
+
+async def json_body(request: Request) -> dict:
+    """The request's JSON object, or {} for anything else (an array, bad JSON), so bad input is a 400, not a 500."""
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 @app.post("/api/turn")
 async def turn(request: Request) -> JSONResponse:
-    body = await request.json()
+    body = await json_body(request)
     event = body.get("event") or {}
-    if event.get("type") not in ALLOWED:
+    if not isinstance(event, dict) or event.get("type") not in ALLOWED:
         return JSONResponse({"error": "unknown event"}, status_code=400)
     if isinstance(event.get("text"), str):
         event["text"] = event["text"][:300]
@@ -71,8 +94,11 @@ async def turn(request: Request) -> JSONResponse:
 @app.post("/api/listen")
 async def listen(request: Request) -> JSONResponse:
     """Body: 16 kHz mono WAV. If Sarvam is not set up or fails, says so and the browser falls back."""
-    session = sessions.get(request.query_params.get("session"))
+    # The session id comes in a header so it never lands in access logs with the URL.
+    session = sessions.get(request.headers.get("x-session") or request.query_params.get("session"))
     audio = await request.body()
+    if len(audio) > MAX_AUDIO:
+        return JSONResponse({"fallback": True, "why": "audio too long", "session": session.id})   # the page falls back to its own recogniser
     if not stt.key_set():
         return JSONResponse({"fallback": True, "why": "key not set", "session": session.id})
     heard = stt.transcribe(audio, stt.keyterms(session.payees))
@@ -86,7 +112,7 @@ async def listen(request: Request) -> JSONResponse:
 
 @app.post("/api/pin")
 async def pin(request: Request) -> JSONResponse:
-    body = await request.json()
+    body = await json_body(request)
     session = sessions.get(body.get("session"))
     before = session.state
     out = session.submit_pin(str(body.get("pin", ""))[:6])
@@ -96,7 +122,7 @@ async def pin(request: Request) -> JSONResponse:
 
 @app.post("/api/setup")
 async def setup(request: Request) -> JSONResponse:
-    body = await request.json()
+    body = await json_body(request)
     session = sessions.get(body.get("session"))
     before = session.state
     out = session.setup(str(body.get("pin", ""))[:6], str(body.get("confirm", ""))[:6])
@@ -106,7 +132,7 @@ async def setup(request: Request) -> JSONResponse:
 
 @app.post("/api/reset")
 async def reset(request: Request) -> JSONResponse:
-    body = await request.json()
+    body = await json_body(request)
     sid = body.get("session") or ""
     sessions.reset(sid)
     session = sessions.get(sid)

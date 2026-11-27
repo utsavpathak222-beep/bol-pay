@@ -114,6 +114,10 @@ T = {
         "en": "That PIN is wrong. {tries} left. Enter it again, or say cancel.",
         "hi": "पिन गलत है। {tries} बचे हैं। फिर से डालिए, या रुको बोलिए।",
     },
+    "nothing_waiting": {
+        "en": "Nothing is waiting for a yes or no right now. Say who to pay and how much, like: pay Gupta Dairy 60.",
+        "hi": "अभी हाँ या नहीं के लिए कुछ नहीं है। किसको कितने भेजने हैं, बोलिए, जैसे: गुप्ता डेयरी को 60 भेजो।",
+    },
     "pin_locked": {
         "en": "Too many wrong PINs, so payments are locked for 24 hours. Nothing was paid. You can reset the demo account in Settings.",
         "hi": "कई बार गलत पिन डाला गया, इसलिए 24 घंटे के लिए पेमेंट बंद हैं। कोई पैसा नहीं गया। सेटिंग्स में डेमो खाता रीसेट कर सकते हैं।",
@@ -182,6 +186,18 @@ T = {
     "saved": {
         "en": "Saved {reg} as {name}. Next time just say {name}.",
         "hi": "{reg} को {name} नाम से जोड़ दिया। अगली बार बस {name} बोलिए।",
+    },
+    "ask_short_name": {
+        "en": "What short name should I save {reg} as?",
+        "hi": "{reg} को किस छोटे नाम से जोड़ूँ?",
+    },
+    "nothing_to_cancel": {
+        "en": "There is nothing to cancel right now.",
+        "hi": "अभी रद्द करने के लिए कुछ नहीं है।",
+    },
+    "cancel_pending": {
+        "en": "Your payment of {amount} rupees to {reg} is with the bank and cannot be cancelled. If it fails, the money comes back. Do not pay again.",
+        "hi": "{reg} को {amount} रुपये का पेमेंट बैंक के पास है, इसे रद्द नहीं किया जा सकता। अगर नहीं हुआ तो पैसे वापस आ जाएँगे। दोबारा मत भेजिए।",
     },
     "not_saved": {"en": "Okay, not saved.", "hi": "ठीक है, नहीं जोड़ा।"},
     "add_start": {

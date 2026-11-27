@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import os
 import random
 import re
 import time
 from ..db import DB, now
-from .base import (DAILY_LIMIT, INVALID_VPA, LOW_BALANCE, NO_ACCOUNT, PIN_LOCKED, TXN_LIMIT, WRONG_PIN,
+from .base import (DAILY_LIMIT, INVALID_AMOUNT, INVALID_VPA, LOW_BALANCE, NO_ACCOUNT, PIN_LOCKED, TXN_LIMIT, WRONG_PIN,
                    PayResult, VpaResult)
 
 START_BALANCE = 25000.0
@@ -56,6 +57,10 @@ class SandboxBank:
         row = self.db.one("SELECT balance FROM accounts WHERE user_id = ?", (uid,))
         return row["balance"] if row else None
 
+    def pin_locked(self, uid: str) -> bool:
+        row = self.db.one("SELECT locked_until FROM accounts WHERE user_id = ?", (uid,))
+        return bool(row and row["locked_until"] > time.time())
+
     # ---------- address check ----------
     def validate_vpa(self, vpa: str, name_hint: str = "") -> VpaResult:
         vpa = (vpa or "").strip().lower()
@@ -86,6 +91,8 @@ class SandboxBank:
             bad = self._check_pin(uid, acct, pin, t)
             if bad:
                 return bad
+            if not (math.isfinite(amount) and amount > 0):
+                return PayResult("failed", code=INVALID_AMOUNT, balance=acct["balance"])
             if amount > TXN_MAX:
                 return PayResult("failed", code=TXN_LIMIT, balance=acct["balance"])
             if self._spent_today(uid) + amount > DAY_MAX:

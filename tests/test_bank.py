@@ -250,3 +250,32 @@ def test_a_new_request_skips_the_save_offer():
     assert s.submit_pin("1234")["card"].get("save")
     r = say(s, "kitna paisa hai")
     assert r["card"] == {"type": "pin", "mode": "balance"} and not [x for x in s.payees if x["name"] == "Kitna"]
+
+
+def test_one_word_answer_keeps_conversation_language():
+    s = Session()
+    r = say(s, "Sharma ji ko 100 bhejo")
+    assert r["lang"] == "hi" and s.state == "choose"
+    r = say(s, "Saket")
+    assert r["lang"] == "hi" and s.state == "confirm"
+    r = say(s, "what is my balance")
+    assert r["lang"] == "en"
+
+
+def test_stray_yes_is_not_treated_as_a_payee():
+    s = Session()
+    r = say(s, "yes")
+    assert s.state == "ready" and "Nothing is waiting" in r["reply"]
+
+
+def test_locked_account_says_so_before_the_keypad():
+    s = Session()
+    say(s, "pay raju 90")
+    say(s, "yes")
+    for pin in ("1111", "2222", "3333"):
+        s.submit_pin(pin)
+    say(s, "pay raju 10")
+    r = say(s, "yes")
+    assert s.state == "ready" and "locked" in r["reply"] and (r["card"] or {}).get("type") != "pin"
+    r = say(s, "what is my balance")
+    assert "locked" in r["reply"] and s.state == "ready"

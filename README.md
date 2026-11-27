@@ -47,10 +47,12 @@ First run: Bol Pay asks you to choose a 4-digit demo PIN (entered twice) and ope
 - **After a payment:** "read the reference" reads the full reference number slowly, digit by digit;
   "payment not received" raises a complaint with the bank and reads out its number.
 - **Safety:** every payment is read back and needs a yes; an amount over 3 times your usual for that payee needs a
-  second yes; "stop", "cancel" or "ruko" cancels at any step and says nothing was paid; "repeat" repeats slowly.
+  second yes; "stop", "cancel" or "ruko" cancels at any step before the PIN and says nothing was paid (a payment already with the bank cannot be
+  cancelled, and Bol Pay says so); "repeat" repeats slowly. "No, pay 40" or "pay Anil instead" at a question
+  changes the request instead of being taken as a yes.
   A question or PIN screen left open for about 2.5 minutes is cancelled. If the connection drops after the PIN,
   Bol Pay says "do not pay again" instead of guessing whether the money went.
-- **Voice:** "speak slower" / "tez bolo", or Settings > Voice speed. Tap the big button again when you finish
+- **Voice:** "speak slower" / "tez bolo", or Settings > Voice speed. Tap the Speak button again when you finish
   speaking to send at once; otherwise it sends after a short pause. Results also vibrate on a phone.
 - **QR scanning by ear:** beeps rise as the code nears the centre of the camera, then a lock sound. Works with
   the phone camera (barcode detection), the laptop camera (jsQR), or a photo of the code.
@@ -99,9 +101,10 @@ uv sync
 uv run pytest
 ```
 
-98 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
+123 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation
+  (including corrections mid-question and odd answers),
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
-no keys" and Sarvam failing.
+no keys", Sarvam failing and malformed or oversized requests.
 
 ## Compared with UPI apps today
 

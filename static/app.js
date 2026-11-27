@@ -54,7 +54,7 @@
   async function post(path, payload, raw) {
     setBusy(true);
     try {
-      const res = await fetch(path, raw ? { method: "POST", body: payload } :
+      const res = await fetch(path, raw ? { method: "POST", headers: { "X-Session": session || "" }, body: payload } :
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
@@ -92,13 +92,21 @@
     // Chrome cuts off long utterances (~15 s) and then never fires onend, so speak sentence by sentence.
     const parts = text.match(/[^.?!।]+[.?!।]?/g)?.map((x) => x.trim()).filter(Boolean) || [text];
     const v = pickVoice(lang);
-    let done = false, guard = null;
+    let done = false, guard = null, next = 0;
     const finish = () => {
-      if (done) return; done = true; clearTimeout(guard); speaking = false; updateButton();
-      if (after) setTimeout(after, 350);   // a short gap so the mic does not catch the end of our own voice
+      if (done) return; done = true; clearTimeout(guard);
+      // Wait until the voice has really stopped, then a short gap, so the mic does not hear our own voice.
+      const t0 = Date.now();
+      const wait = () => {
+        if (synth.speaking && Date.now() - t0 < 15000) { setTimeout(wait, 200); return; }
+        speaking = false; updateButton();
+        if (after) setTimeout(after, 350);
+      };
+      wait();
     };
     const sayPart = (i) => {
-      if (done) return;
+      if (done || i < next) return;      // a late "end" event for a sentence already moved past
+      next = i + 1;
       if (i >= parts.length) { finish(); return; }
       const u = new SpeechSynthesisUtterance(parts[i]);
       u.lang = lang === "hi" ? "hi-IN" : "en-IN";
@@ -131,7 +139,7 @@
 
   function listen() {
     if (listening) return;
-    if (!canListen()) { $("type-drawer").open = true; el.input.focus(); return; }
+    if (!canListen()) { if (el.sheet.hidden) { $("type-drawer").open = true; el.input.focus(); } return; }
     stopSpeaking();
     userStop = false;
     if (sarvamOn()) listenSarvam(); else listenBrowser();
@@ -161,7 +169,7 @@
     if (cancelled) return;
     if (!res.spoke) { cue.stop(); if (!userStop) send({ type: "no_speech" }); return; }
     cue.stop(); el.heard.textContent = "…";
-    const data = await post(`/api/listen?session=${encodeURIComponent(session || "")}`, res.wav, true);
+    const data = await post("/api/listen", res.wav, true);
     if (!data) { render(OFFLINE); return; }
     if (data.fallback) {
       // Key missing: stop trying Sarvam. Service failed: use the browser recogniser for this turn only.
@@ -375,6 +383,7 @@
     }
     el.body.innerHTML = html;
     el.sheet.hidden = false;
+    setBehind(true);
     document.body.style.overflow = "hidden";
     const title = $("sheet-title"); if (title) { title.tabIndex = -1; title.focus(); }
     if (t === "pin") wireKeypad((pin) => post("/api/pin", { session, pin })
@@ -383,9 +392,18 @@
     if (t === "scan") $("qr-photo").addEventListener("change", photoScan);
   }
 
+  // While a card is open, a screen reader must not wander to the page behind it (aria-modal alone is not
+  // honoured by every reader), so everything outside the card is made inert.
+  function setBehind(on) {
+    for (const n of document.body.children) if (n !== el.sheet && n.id !== "sr" && n.tagName !== "SCRIPT") n.inert = on;   // #sr keeps announcing
+  }
   function closeSheet() {
     stopCamera();
+    const a = document.activeElement;
+    const hadFocus = !a || a === document.body || el.sheet.contains(a);
+    setBehind(false);
     el.sheet.hidden = true; el.body.innerHTML = ""; document.body.style.overflow = "";
+    if (hadFocus) el.speak.focus();     // never leave a screen reader on a card that has gone
   }
 
   el.body.addEventListener("click", (e) => {
@@ -397,13 +415,13 @@
       gotResult = true; stopListening(); closeSheet(); el.speak.focus();
       if (last?.state === "offer_save") send({ type: "no" });   // closing the card means "do not save"
     }
-    else if (act === "speak") { if (listening) { gotResult = true; stopListening(); } else listen(); }
+    else if (act === "speak") { if (listening) finishTurn(); else listen(); }
     else if (act === "demo-scan") demoScan();
     else if (act === "camera") cameraScan();
   });
   document.addEventListener("keydown", (e) => {
     const t = last?.card?.type;
-    if (e.key === "Escape" && !el.sheet.hidden && !["done", "reversed", "setup"].includes(t)) send({ type: "cancel" });
+    if (e.key === "Escape" && !el.sheet.hidden && !["done", "pending", "reversed", "setup"].includes(t)) send({ type: "cancel" });
   });
 
   // ---------- PIN keypad (payment and set-up) ----------

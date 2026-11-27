@@ -8,6 +8,7 @@ A real rail would map each PaymentRail method to the bank's UPI calls:
 - balance_enquiry -> balance enquiry, again authorised with the PIN on NPCI's screen
 - resolve_mobile -> NPCI's UPI number mapper (mobile number to UPI ID)
 - raise_complaint -> UPI Help / the bank's dispute API, which returns a complaint reference
+- pin_locked -> the bank says the UPI PIN is locked after too many wrong tries
 P2P "intent" hand-offs to other UPI apps are not allowed (NPCI circular, 18 Sep 2026, clause 7.9),
 so payments must go through a licensed app's own rail like this one.
 """
