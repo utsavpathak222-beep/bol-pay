@@ -33,10 +33,12 @@
   // Rejects with the getUserMedia error (e.g. NotAllowedError) if the mic is blocked, or with
   // {name: "NoAudio"} if the browser never delivers sound (a suspended audio engine on some phones).
   function record({ onSpeech, onLevel } = {}) {
-    let stopFn = () => {};
+    let early = false;
+    let stopFn = () => { early = true; };   // a tap to stop while the mic permission prompt is still open
     const done = (async () => {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      if (early) { stream.getTracks().forEach((t) => t.stop()); return { wav: null, spoke: false }; }
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       if (ctx.state === "suspended") { try { await ctx.resume(); } catch { /* checked below */ } }
       const src = ctx.createMediaStreamSource(stream);

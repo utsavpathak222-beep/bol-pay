@@ -132,7 +132,7 @@ class Session:
             return self._out("ready")
         if kind == "settings":
             net = event.get("network")
-            if net in NETWORK:
+            if isinstance(net, str) and net in NETWORK:
                 self.network = net
             elif "simulate_drop" in event:
                 self.network = "drop_success" if event.get("simulate_drop") else "ok"
@@ -156,12 +156,18 @@ class Session:
         if kind in ("yes", "no", "cancel"):            # on-screen buttons behave like the spoken word
             return self._utterance(kind, button=kind)
         if kind == "choice":
+            if self.state != "choose":     # a second tap on an option: the choice was already made
+                return dict(self.last) if self.last else self._out("ready")
             return self._utterance(str(event.get("index", "")), button="choice")
         if kind == "scanned" and self.state in ("await_scan", "add_wait"):
             return self._scanned(str(event.get("qr", "")))
         if kind == "utterance":
+            keep = dict(self.last)
             note = self._settle_due()
-            alts = [str(a)[:300] for a in (event.get("alternatives") or [])[:3]]
+            if note:   # settling replaced the screen; the open question is still the one to answer
+                self.last = keep
+            raw = event.get("alternatives")
+            alts = [str(a)[:300] for a in (raw if isinstance(raw, list) else [])[:3]]
             out = self._utterance(self._best_text(str(event.get("text", ""))[:300], alts))
             if note:   # tell them first that the earlier pending payment has settled
                 out = {**out, "reply": f"{note} {out['reply']}"}
@@ -208,6 +214,10 @@ class Session:
         if "cancel" in intents:
             return self._cancel()
 
+        # "no" while choosing a shop, waiting for an amount or a payee's code: stop, do not loop the question
+        if ("no" in intents and "yes" not in intents and p.amount is None and not (p.vpa or p.mobile)
+                and self.state in ("await_amount", "add_wait", "await_scan")):
+            return self._cancel()
         if self.state in ("await_payee", "await_amount") and intents & COMMANDS:
             self._reset()          # "pay..." then "what is my balance": answer the new question
         handler = getattr(self, f"_in_{self.state}")
@@ -309,10 +319,14 @@ class Session:
             pick = None if tier == 0 else by_detail
         else:
             pick = by_detail or by_number
+        if not pick and "no" in intents and "yes" not in intents:
+            return self._cancel()
         if not pick:
             return self._out("say_number", say=SAY_CHOICES[self.lang][len(cands) - 1],
                              card=self._choose_card())
         self.draft.payee = pick
+        if p.amount and not self.draft.amount and p.amount != n:   # "saket wala, 300"
+            self.draft.amount = p.amount
         return self._continue()
 
     def _in_did_you_mean(self, p, intents) -> dict:
@@ -412,6 +426,8 @@ class Session:
         return self._save_named(p, intents)
 
     def _cancel(self) -> dict:
+        if self.state == "setup":                          # no account yet: the set-up is the only way on
+            return self._out("setup", card={"type": "setup"}, listen=False)
         if self.state in ("offer_save", "add_name"):      # the payment already went through
             self._reset()
             return self._out("not_saved", listen=False)
@@ -829,6 +845,8 @@ class Sessions:
         self.cap, self.ttl, self.items = cap, ttl, {}
 
     def get(self, sid: str | None) -> Session:
+        if not isinstance(sid, str):
+            sid = None
         cutoff = time.time() - self.ttl
         for k in [k for k, s in self.items.items() if s.touched < cutoff]:
             del self.items[k]
@@ -843,5 +861,7 @@ class Sessions:
 
     def reset(self, sid: str) -> None:
         """Settings > Reset: forget this device's account, payees and payments."""
+        if not isinstance(sid, str):
+            return
         self.items.pop(sid, None)
         self.db.forget(sid)

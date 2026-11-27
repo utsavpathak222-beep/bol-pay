@@ -60,7 +60,8 @@ MULTIPLIERS = {
     "thousand": 1000, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "हज़ार": 1000, "हजार": 1000,
     "lakh": 100000, "lac": 100000, "लाख": 100000,
 }
-MODIFIERS = {"sadhe": 0.5, "saadhe": 0.5, "साढ़े": 0.5, "साढे": 0.5, "paune": -0.25, "पौने": -0.25}
+MODIFIERS = {"sadhe": 0.5, "saadhe": 0.5, "saade": 0.5, "sade": 0.5, "saadey": 0.5, "साढ़े": 0.5, "साढे": 0.5,
+             "sava": 0.25, "savaa": 0.25, "sawa": 0.25, "सवा": 0.25, "paune": -0.25, "पौने": -0.25}
 CONNECTORS = {"and", "aur", "और"}
 # Words that are numbers in Hindi but ordinary words in English or Hindi ("do it", "saath" = with).
 # They count as numbers only next to another number word or a currency word.
@@ -76,7 +77,7 @@ STOP_WORDS = CURRENCY | CONNECTORS | {
 }
 
 INTENT_WORDS = {
-    "cancel": {"stop", "cancel", "ruko", "rukiye", "ruk", "band", "रुको", "रुकिए", "रुक", "कैंसल", "बंद", "बस"},
+    "cancel": {"stop", "cancel", "ruko", "rukiye", "ruk", "band", "रुको", "रुकिए", "रुक", "कैंसल", "बंद", "बस", "bas"},
     "repeat": {"repeat", "dobara", "dubara", "दोबारा", "pardon"},
     "yes": {"yes", "yeah", "yep", "yup", "ya", "yah", "yess", "haan", "han", "haa", "ha", "hanji", "haanji", "sure", "ok", "okay", "confirm", "done", "pay",
             "correct", "theek", "thik", "हाँ", "हां", "हा", "जी", "ठीक", "कन्फर्म", "सही", "हांजी", "हाँजी", "यस", "ओके"},
@@ -169,6 +170,8 @@ def _run_value(run: list[str]) -> float | None:
             mod = MODIFIERS[tok]
         elif tok in MULTIPLIERS:
             m = MULTIPLIERS[tok]
+            if mod and not current:        # "sava sau" = 125, "paune hazaar" = 750
+                current, mod = 1 + mod, 0.0
             if m == 100:
                 current = (current or 1) * 100
                 used_mult = True
@@ -246,6 +249,12 @@ def find_choice(tokens: list[str]) -> int | None:
 def find_intents(text: str, tokens: list[str]) -> set[str]:
     found = {name for name, words in INTENT_WORDS.items() if any(t in words for t in tokens)}
     joined = " " + " ".join(tokens) + " "
+    # "don't pay", "do not send": a negated yes word is a no
+    if "yes" in found and any(t in NEGATIONS for t in tokens):
+        found.discard("yes"); found.add("no")
+    # "haan na" / "हाँ ना" is an emphatic yes in Hindi, not a no
+    if "yes" in found and "no" in found and all(t in ("na", "ना") for t in tokens if t in INTENT_WORDS["no"]):
+        found.discard("no")
     if "phir se" in joined or "फिर से" in joined or "kya bola" in joined:
         found.add("repeat")
     if ("today" in tokens or "aaj" in tokens or "आज" in tokens) and any(
@@ -278,6 +287,9 @@ def find_intents(text: str, tokens: list[str]) -> set[str]:
                                  " पिछला ", " पिछली ", " आखिरी ", " आख़िरी ", " last transaction ")):
         found.add("last_payment")
     return found
+
+
+NEGATIONS = {"not", "dont", "don", "never", "didnt", "didn", "cant", "cannot", "mustnt"}
 
 
 DIGIT_WORDS = {"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",

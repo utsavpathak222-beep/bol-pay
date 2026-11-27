@@ -78,7 +78,7 @@ async def json_body(request: Request) -> dict:
 async def turn(request: Request) -> JSONResponse:
     body = await json_body(request)
     event = body.get("event") or {}
-    if not isinstance(event, dict) or event.get("type") not in ALLOWED:
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str) or event.get("type") not in ALLOWED:
         return JSONResponse({"error": "unknown event"}, status_code=400)
     if isinstance(event.get("text"), str):
         event["text"] = event["text"][:300]

@@ -264,6 +264,7 @@
     e.preventDefault();
     const text = el.input.value.trim(); if (!text) return;
     started = true; el.heard.textContent = text; el.input.value = "";
+    gotResult = true; stopListening();   // a recording still open must not send a second turn
     send({ type: "utterance", text });
   });
 
@@ -447,7 +448,11 @@
 
   el.body.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.choice) { stopListening(); send({ type: "choice", index: Number(b.dataset.choice) }); return; }
+    if (b.dataset.choice) {
+      // One choice per question: a double tap must not send a second one.
+      el.body.querySelectorAll("[data-choice]").forEach((x) => { x.disabled = true; });
+      gotResult = true; stopListening(); send({ type: "choice", index: Number(b.dataset.choice) }); return;
+    }
     const act = b.dataset.act;
     if (act === "yes" || act === "no" || act === "cancel") { gotResult = true; stopListening(); send({ type: act }); }
     else if (act === "close") {
