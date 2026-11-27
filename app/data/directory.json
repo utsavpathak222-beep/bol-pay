@@ -2,6 +2,6 @@
   {"vpa": "verma.elec@okbank", "name": "Verma Electricals"},
   {"vpa": "kumartea@okbank", "name": "Suresh Kumar"},
   {"vpa": "drmehta.clinic@okbank", "name": "Dr Neha Mehta"},
-  {"vpa": "priya.sharma@okbank", "name": "Priya Sharma"},
-  {"vpa": "ramesh.tailor@okbank", "name": "Ramesh Prasad"}
+  {"vpa": "priya.sharma@okbank", "name": "Priya Sharma", "mobile": "9876543210"},
+  {"vpa": "ramesh.tailor@okbank", "name": "Ramesh Prasad", "mobile": "9123456780"}
 ]

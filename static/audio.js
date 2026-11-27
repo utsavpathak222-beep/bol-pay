@@ -1,8 +1,9 @@
 // Records one spoken turn as 16 kHz mono WAV for POST /api/listen (Sarvam).
-// Stops by itself: 1.2 s of quiet after speech, 8 s with no speech at all, or 12 s in total.
+// Stops by itself: 1.5 s of quiet after speech, 8 s with no speech at all, or 12 s in total.
+// A soft voice that never crosses the speech threshold is still sent if it was clearly above the room noise.
 (() => {
   "use strict";
-  const RATE = 16000, QUIET_MS = 1200, NO_SPEECH_MS = 8000, MAX_MS = 12000;
+  const RATE = 16000, QUIET_MS = 1500, NO_SPEECH_MS = 8000, MAX_MS = 12000;
   const supported = !!(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext));
 
   function toWav(chunks, inRate) {
@@ -29,31 +30,44 @@
   }
 
   // record({onSpeech}) -> {done: Promise<{wav: Blob|null, spoke: bool}>, stop()}
-  // Rejects with the getUserMedia error (e.g. NotAllowedError) if the mic is blocked.
+  // Rejects with the getUserMedia error (e.g. NotAllowedError) if the mic is blocked, or with
+  // {name: "NoAudio"} if the browser never delivers sound (a suspended audio engine on some phones).
   function record({ onSpeech } = {}) {
     let stopFn = () => {};
     const done = (async () => {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") { try { await ctx.resume(); } catch { /* checked below */ } }
       const src = ctx.createMediaStreamSource(stream);
       // ScriptProcessor is old but works in every browser we target without a separate worklet file.
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const chunks = [];
       const t0 = performance.now();
-      let spoke = false, lastLoud = t0, noise = 0.004, finished = false;
-      return await new Promise((resolve) => {
-        const finish = () => {
+      let spoke = false, lastLoud = t0, noise = 0.004, finished = false, frames = 0, peak = 0, quiet = 1;
+      return await new Promise((resolve, reject) => {
+        let watchdog = null, noAudio = null;
+        const finish = (err) => {
           if (finished) return; finished = true;
-          proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close();
-          resolve({ wav: spoke ? toWav(chunks, ctx.sampleRate) : null, spoke });
+          clearTimeout(watchdog); clearTimeout(noAudio);
+          try { proc.disconnect(); src.disconnect(); } catch { /* already gone */ }
+          stream.getTracks().forEach((t) => t.stop()); ctx.close().catch(() => {});
+          if (err) { reject(err); return; }
+          // A soft speaker may never cross the threshold: keep the audio if it stood well above the room.
+          const soft = !spoke && peak > Math.max(0.006, quiet * 4);
+          resolve({ wav: spoke || soft ? toWav(chunks, ctx.sampleRate) : null, spoke: spoke || soft });
         };
-        stopFn = finish;
+        stopFn = () => finish();
+        // Timers outside the audio callback, so a stalled audio engine cannot leave the mic open forever.
+        watchdog = setTimeout(() => finish(), MAX_MS + 500);
+        noAudio = setTimeout(() => { if (!frames) finish({ name: "NoAudio" }); }, 2500);
         proc.onaudioprocess = (e) => {
+          frames++;
           const x = e.inputBuffer.getChannelData(0);
           chunks.push(new Float32Array(x));
           let sum = 0; for (let i = 0; i < x.length; i++) sum += x[i] * x[i];
           const rms = Math.sqrt(sum / x.length), now = performance.now();
+          if (now - t0 > 300) { peak = Math.max(peak, rms); quiet = Math.min(quiet, rms); }   // skip the mic-open click
           if (!spoke) noise = noise * 0.9 + Math.min(rms, 0.02) * 0.1;   // learn the room's noise floor
           const loud = rms > Math.max(0.012, noise * 3);
           if (loud) { lastLoud = now; if (!spoke) { spoke = true; onSpeech && onSpeech(); } }

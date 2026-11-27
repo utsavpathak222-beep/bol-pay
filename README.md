@@ -35,18 +35,27 @@ First run: Bol Pay asks you to choose a 4-digit demo PIN (entered twice) and ope
   or "Saket wala".
 - **Names it is not sure of:** it never guesses. "Sunil" when you saved "Anil Kumar" gets "Did you mean Anil Kumar?".
   A phrase that matches nobody gets "I heard ... That is not one of your payees", so you know what it heard.
+- **Pay a mobile number:** "pay 98765 43210 500". UPI's number mapper turns it into a UPI ID and the bank's
+  name is read back, as for anyone new.
 - **Pay someone new:** say their UPI ID ("priya dot sharma at okbank") or say "scan code" and scan their UPI QR.
   The bank's name for that UPI ID is read out before you confirm. A QR whose UPI ID the bank cannot confirm is
   flagged: "The bank could not confirm this name. Pay only if you trust this code."
 - **Save them afterwards:** "Do you want to save Priya Sharma? Say a short name". Or say "add payee" any time.
-- **Ask about your money:** "kitna paisa hai" / "what is my balance", "last 3 payments",
-  "how much did I pay Gupta Dairy this month".
+  "Remove Raju" removes a payee after a yes.
+- **Ask about your money:** "kitna paisa hai" / "what is my balance" (needs the PIN, as in every UPI app),
+  "last 3 payments", "how much did I pay Gupta Dairy this month".
+- **After a payment:** "read the reference" reads the full reference number slowly, digit by digit;
+  "payment not received" raises a complaint with the bank and reads out its number.
 - **Safety:** every payment is read back and needs a yes; an amount over 3 times your usual for that payee needs a
   second yes; "stop", "cancel" or "ruko" cancels at any step and says nothing was paid; "repeat" repeats slowly.
+  A question or PIN screen left open for about 2.5 minutes is cancelled. If the connection drops after the PIN,
+  Bol Pay says "do not pay again" instead of guessing whether the money went.
+- **Voice:** "speak slower" / "tez bolo", or Settings > Voice speed. Tap the big button again when you finish
+  speaking to send at once; otherwise it sends after a short pause. Results also vibrate on a phone.
 - **QR scanning by ear:** beeps rise as the code nears the centre of the camera, then a lock sound. Works with
   the phone camera (barcode detection), the laptop camera (jsQR), or a photo of the code.
 - **Bank results spoken:** paid (with balance), wrong PIN (tries left, locked after 3), not enough balance,
-  over the 1 lakh per payment or per day limit, unknown UPI ID, and timeouts (Demo settings > Bank network):
+  over the 1 lakh per payment or per day limit, unknown UPI ID, and timeouts (Settings > Bank network):
   pending with "do not pay again", then confirmed or money returned.
 
 ## How it works
@@ -90,9 +99,21 @@ uv sync
 uv run pytest
 ```
 
-90 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
+97 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
 no keys" and Sarvam failing.
+
+## Compared with UPI apps today
+
+| | GPay / PhonePe / Paytm / BHIM | Hello! UPI (NPCI) | Bol Pay |
+|---|---|---|---|
+| Pay saved contact, mobile number, UPI ID, QR | Yes, by screen | By voice in some apps | By voice, in English, Hindi or Hinglish |
+| Bank name read back before paying | Shown on screen | Varies | Spoken, with amount in words and digits |
+| Sound-alike or duplicate payee names | Up to the user | Not documented | Asks which one, never guesses |
+| QR scan without seeing the screen | No | No | Rising beeps guide the camera |
+| PIN | Typed | Typed | Typed on a keypad that announces only the digit count |
+| Balance, history, reference, complaint | By screen | Varies by app | By voice |
+| Not built here | Bills, recharges, UPI Lite, AutoPay, collect requests, multiple bank accounts | | Out of scope for this prototype |
 
 ## Optional keys
 

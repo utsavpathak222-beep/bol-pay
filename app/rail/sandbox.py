@@ -3,6 +3,8 @@
 - A UPI ID is checked against the bank's register, which returns the registered name.
 - A payment needs the account PIN (stored only as a salted hash). Three wrong PINs lock it for 24 hours.
 - Limits: 1 lakh per payment and 1 lakh per day, and the balance must cover it.
+- A mobile number can stand for a UPI ID (UPI's number mapper). Balance enquiry needs the PIN.
+- A complaint on a payment gets a ticket number, as UPI Help does in a bank app.
 - network="drop_success" or "drop_reversal" simulates a timeout: the money is held, the payment is
   pending, and check_status() later settles it as success or reverses it (money back).
 """
@@ -81,17 +83,9 @@ class SandboxBank:
             if not acct:
                 return PayResult("failed", code=NO_ACCOUNT)
             t = time.time()
-            if acct["locked_until"] > t:
-                return PayResult("failed", code=PIN_LOCKED, balance=acct["balance"])
-            if not hmac.compare_digest(_hash(pin or "", acct["pin_salt"]), acct["pin_hash"]):
-                wrong = acct["wrong_pins"] + 1
-                locked = t + LOCK_SECONDS if wrong >= PIN_TRIES else 0
-                self.db.run("UPDATE accounts SET wrong_pins = ?, locked_until = ? WHERE user_id = ?",
-                            (0 if locked else wrong, locked, uid))
-                if locked:
-                    return PayResult("failed", code=PIN_LOCKED, balance=acct["balance"])
-                return PayResult("failed", code=WRONG_PIN, tries_left=PIN_TRIES - wrong, balance=acct["balance"])
-            self.db.run("UPDATE accounts SET wrong_pins = 0 WHERE user_id = ?", (uid,))
+            bad = self._check_pin(uid, acct, pin, t)
+            if bad:
+                return bad
             if amount > TXN_MAX:
                 return PayResult("failed", code=TXN_LIMIT, balance=acct["balance"])
             if self._spent_today(uid) + amount > DAY_MAX:
@@ -109,6 +103,43 @@ class SandboxBank:
             self.db.run("INSERT INTO bank_txns VALUES (?, ?, ?, ?, ?, 'success', '')", (ref, uid, to_vpa, amount, t))
             self._credit(to_vpa, amount)
             return PayResult("success", ref=ref, balance=balance)
+
+    def _check_pin(self, uid: str, acct, pin: str, t: float) -> PayResult | None:
+        """None if the PIN is right; otherwise the failure. Three wrong PINs lock the account."""
+        if acct["locked_until"] > t:
+            return PayResult("failed", code=PIN_LOCKED, balance=acct["balance"])
+        if not hmac.compare_digest(_hash(pin or "", acct["pin_salt"]), acct["pin_hash"]):
+            wrong = acct["wrong_pins"] + 1
+            locked = t + LOCK_SECONDS if wrong >= PIN_TRIES else 0
+            self.db.run("UPDATE accounts SET wrong_pins = ?, locked_until = ? WHERE user_id = ?",
+                        (0 if locked else wrong, locked, uid))
+            if locked:
+                return PayResult("failed", code=PIN_LOCKED, balance=acct["balance"])
+            return PayResult("failed", code=WRONG_PIN, tries_left=PIN_TRIES - wrong, balance=acct["balance"])
+        self.db.run("UPDATE accounts SET wrong_pins = 0 WHERE user_id = ?", (uid,))
+        return None
+
+    def balance_enquiry(self, uid: str, pin: str) -> PayResult:
+        with self.db.lock:
+            acct = self.db.one("SELECT * FROM accounts WHERE user_id = ?", (uid,))
+            if not acct:
+                return PayResult("failed", code=NO_ACCOUNT)
+            bad = self._check_pin(uid, acct, pin, time.time())
+            return bad or PayResult("success", balance=acct["balance"])
+
+    def resolve_mobile(self, mobile: str) -> VpaResult:
+        row = self.db.one("SELECT d.vpa, d.name FROM mobiles m JOIN directory d ON d.vpa = m.vpa WHERE m.mobile = ?",
+                          (mobile,))
+        if not row:
+            return VpaResult(False, "", code=INVALID_VPA)
+        return VpaResult(True, row["vpa"], row["name"], verified=True)
+
+    def raise_complaint(self, uid: str, ref: str) -> str:
+        if not ref:
+            return ""
+        ticket = f"{random.randint(100000, 999999)}"
+        self.db.run("INSERT INTO complaints VALUES (?, ?, ?, ?, 'open')", (ticket, uid, ref, time.time()))
+        return ticket
 
     def _credit(self, vpa: str, amount: float) -> None:
         """If the payee also has a demo account in this bank, the money arrives there."""

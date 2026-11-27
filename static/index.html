@@ -41,6 +41,20 @@
     </button>
 
     <details class="drawer">
+      <summary>What you can say</summary>
+      <ul class="examples">
+        <li>“Pay Gupta Dairy 60” <span lang="hi">· “राजू को 90 रुपये भेजो”</span></li>
+        <li>“Pay 98765 43210 500 rupees” (a mobile number)</li>
+        <li>“Pay priya dot sharma at okbank 100” or “Scan code”</li>
+        <li>“What is my balance?” <span lang="hi">· “कितना पैसा है?”</span></li>
+        <li>“Last 3 payments” · “How much did I pay Gupta Dairy this month?”</li>
+        <li>“Read the reference” · “Payment not received” (raises a complaint)</li>
+        <li>“Add payee” · “Remove Raju”</li>
+        <li>“Repeat” · “Speak slower” · “Stop”</li>
+      </ul>
+    </details>
+
+    <details class="drawer" id="type-drawer">
       <summary>Type instead</summary>
       <form id="typed" class="typed">
         <label for="typed-input">What do you want to do?</label>
@@ -57,7 +71,14 @@
     </details>
 
     <details class="drawer">
-      <summary>Demo settings</summary>
+      <summary>Settings</summary>
+      <label class="net" for="rate">Voice speed
+        <select id="rate">
+          <option value="0.8">Slow</option>
+          <option value="1">Normal</option>
+          <option value="1.25">Fast</option>
+          <option value="1.5">Very fast</option>
+        </select></label>
       <label class="net" for="network">Bank network (demo)
         <select id="network">
           <option value="ok">Normal</option>

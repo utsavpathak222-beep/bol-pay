@@ -20,7 +20,7 @@ from . import llm, stt
 from .dialogue import Session, Sessions
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
-ALLOWED = {"start", "utterance", "no_speech", "yes", "no", "cancel", "choice", "scanned", "check_pending", "settings"}
+ALLOWED = {"start", "utterance", "no_speech", "yes", "no", "cancel", "choice", "scanned", "check_pending", "settings", "timeout"}
 
 log = logging.getLogger("uvicorn.error")
 

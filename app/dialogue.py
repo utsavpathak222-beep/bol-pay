@@ -29,6 +29,10 @@ from .replies import amount_fields, fmt_amount, last_paid_text, say, when_text
 UPI_LIMIT = 100000
 SAY_CHOICES = {"en": ["one", "one or two", "one, two or three"], "hi": ["एक", "एक या दो", "एक, दो या तीन"]}
 NETWORK = {"ok", "drop_success", "drop_reversal"}
+PIN_TTL = 180          # seconds a PIN screen stays open, as UPI apps time out
+WAITING = {"choose", "did_you_mean", "unusual", "confirm", "await_pin", "await_balance_pin", "confirm_remove"}
+REMOVE_WORDS = {"remove", "delete", "hatao", "hata", "हटाओ", "हटा", "हटाइए", "payee", "from", "list", "saved",
+                "contact", "सूची", "से", "dena", "दो", "do"}
 TEST_PIN = "1234"     # only for Session() built without a database (unit tests)
 MONTH_WORDS = {"is", "mahine", "mahina", "kitna", "kitne", "diya", "diye", "this", "month", "how", "much", "did",
                "paid", "what", "इस", "महीने", "कितना", "कितने", "दिया", "दिए"}
@@ -65,6 +69,7 @@ class Session:
         self.no_speech = 0
         self.misses = 0
         self.carry_amount: float | None = None   # amount said before "not found", reused if they then scan
+        self.pin_at = 0.0                         # when the PIN screen opened
         self.touched = time.time()
 
     @property
@@ -128,6 +133,11 @@ class Session:
                              card=self.last.get("card"))
         if kind == "check_pending":
             return self._check_pending()
+        if kind == "timeout":                       # the page left a question open too long
+            if self.state in WAITING:
+                self._reset()
+                return self._out("timed_out", listen=False)
+            return dict(self.last) if self.last else self._out("ready")
         if kind in ("yes", "no", "cancel"):            # on-screen buttons behave like the spoken word
             return self._utterance(kind, button=kind)
         if kind == "choice":
@@ -180,21 +190,34 @@ class Session:
     def _in_ready(self, p, intents) -> dict:
         if "help" in intents:
             return self._out("help")
+        if intents & {"slower", "faster"} and p.amount is None and not (p.vpa or p.mobile):
+            key = "slower" if "slower" in intents else "faster"
+            return {**self._out(key, listen=False), "rate": key}
         if "spend_today" in intents:
             return self._spend_today()
         if "balance" in intents:
-            return self._out("balance", balance=fmt_amount(self.rail.balance(self.id) or 0), listen=False)
+            self.state, self.pin_at = "await_balance_pin", time.time()
+            return self._out("balance_pin", card={"type": "pin", "mode": "balance"}, listen=False)
+        if "complaint" in intents:
+            return self._complaint()
+        if "reference" in intents:
+            return self._reference()
         if "recent" in intents:
             return self._recent()
         if "month_paid" in intents:
             return self._month_paid(p)
         if "last_payment" in intents:
             return self._last_payment()
+        if "remove_payee" in intents and not (p.vpa or p.mobile) and p.amount is None:
+            return self._remove(p)
         if "add_payee" in intents:
             self.draft = Draft()
             self.state = "add_wait"
             return self._out("add_start", card={"type": "scan", "mode": "add"})
         carry, self.carry_amount = self.carry_amount, None
+        if p.mobile:
+            self.draft = Draft(amount=p.amount or carry)
+            return self._by_mobile(p.mobile)
         if p.vpa:
             self.draft = Draft(amount=p.amount or carry)
             return self._by_vpa(p.vpa)
@@ -227,6 +250,10 @@ class Session:
     def _in_await_payee(self, p, intents) -> dict:
         if p.amount:
             self.draft.amount = p.amount
+        if p.mobile:
+            return self._by_mobile(p.mobile)
+        if p.vpa:
+            return self._by_vpa(p.vpa)
         query = p.payee_query
         if not query and not p.amount:
             query = " ".join(p.tokens)
@@ -277,8 +304,7 @@ class Session:
 
     def _in_confirm(self, p, intents) -> dict:
         if "yes" in intents and "no" not in intents:
-            self.state = "await_pin"
-            d = self.draft
+            self.state, self.pin_at = "await_pin", time.time()
             return self._out("pin", listen=False, card=self._pin_card())
         if "no" in intents:
             self._reset()
@@ -287,6 +313,19 @@ class Session:
 
     def _in_await_pin(self, p, intents) -> dict:
         return self._out("pin_wait", card=self.last.get("card"), listen=False)
+
+    _in_await_balance_pin = _in_await_pin
+
+    def _in_confirm_remove(self, p, intents) -> dict:
+        payee = self.draft.payee
+        if "yes" in intents and "no" not in intents:
+            self.store.remove_payee(payee["id"])
+            self._reset()
+            return self._out("removed", name=payee["name"], listen=False)
+        if "no" in intents:
+            self._reset()
+            return self._out("not_removed", name=payee["name"], listen=False)
+        return self._out("yes_or_no", card=self.last.get("card"))
 
     def _in_setup(self, p, intents) -> dict:
         return self._out("setup_wait", card={"type": "setup"}, listen=False)
@@ -399,17 +438,31 @@ class Session:
         d = self.draft
         return {"type": "pin", "reg": d.reg, "amount": fmt_amount(d.amount), "error": error}
 
+    def _wrong_pin_text(self, n: int) -> str:
+        tries = (f"{n} try" if n == 1 else f"{n} tries") if self.lang == "en" else f"{n} मौके"
+        return say("wrong_pin", self.lang, tries=tries)
+
     def submit_pin(self, pin: str) -> dict:
         """Called only by POST /api/pin. The PIN goes to the bank and is not kept anywhere here."""
-        if self.state != "await_pin":
+        if self.state not in ("await_pin", "await_balance_pin"):
             return dict(self.last) if self.last else self._out("ready")
+        if time.time() - self.pin_at > PIN_TTL:
+            self._reset()
+            return self._out("timed_out", listen=False)
+        if self.state == "await_balance_pin":
+            r = self.rail.balance_enquiry(self.id, pin)
+            if r.code == WRONG_PIN:
+                text = self._wrong_pin_text(r.tries_left)
+                return self._out(text=text, card={"type": "pin", "mode": "balance", "error": text}, listen=False)
+            self._reset()
+            if r.status != "success":
+                return self._out("pin_locked" if r.code == PIN_LOCKED else "bank_error", listen=False)
+            return self._out("balance", balance=fmt_amount(r.balance or 0), listen=False)
         d = self.draft
         r = self.rail.pay(self.id, d.payee["upi"], d.amount, pin, self.network)
         if r.status == "failed":
             if r.code == WRONG_PIN:
-                n = r.tries_left
-                tries = (f"{n} try" if n == 1 else f"{n} tries") if self.lang == "en" else f"{n} मौके"
-                text = say("wrong_pin", self.lang, tries=tries)
+                text = self._wrong_pin_text(r.tries_left)
                 return self._out(text=text, card=self._pin_card(text), listen=False)
             key = {PIN_LOCKED: "pin_locked", LOW_BALANCE: "low_balance", DAILY_LIMIT: "daily_limit",
                    TXN_LIMIT: "too_large"}.get(r.code, "bank_error")
@@ -486,6 +539,49 @@ class Session:
         if am and not self.draft.amount:
             self.draft.amount = am
         return self._by_vpa(vpa, name)
+
+    def _by_mobile(self, mobile: str) -> dict:
+        """Pay a mobile number: UPI's number mapper turns it into a UPI ID, then the usual checks run."""
+        v = self.rail.resolve_mobile(mobile)
+        if not v.ok:
+            self._reset()
+            return self._out("mobile_unknown", last4=" ".join(mobile[-4:]), listen=False)
+        return self._by_vpa(v.vpa)
+
+    def _remove(self, p) -> dict:
+        query = " ".join(t for t in p.payee_query.split() if t not in REMOVE_WORDS)
+        m = match_payee(query, self.payees) if query else None
+        if not m or m.kind != "one":
+            return self._out("remove_which")
+        payee = m.payees[0]
+        self.draft = Draft(payee=payee)
+        self.state = "confirm_remove"
+        return self._out("remove_confirm", name=payee["name"], area=payee["area"],
+                         card={"type": "yesno", "text": f"{payee['name']}, {payee['area']}?", "remove": True})
+
+    def _last_txn(self) -> dict | None:
+        rows = self.txns
+        return max(rows, key=lambda x: x["ts"]) if rows else None
+
+    def _reference(self) -> dict:
+        t = self._last_txn()
+        if not t:
+            return self._out("no_payments", listen=False)
+        ref = t["ref"]
+        sep = ", " if self.lang == "en" else "। "
+        digits = sep.join(" ".join(ref[i:i + 4]) for i in range(0, len(ref), 4))
+        out = self._out("reference", amount=fmt_amount(t["amount"]), name=self._name_for(t)["name"],
+                        digits=digits, listen=False)
+        self.last["slow"] = True
+        return {**out, "slow": True}
+
+    def _complaint(self) -> dict:
+        t = self._last_txn()
+        ticket = self.rail.raise_complaint(self.id, t["ref"]) if t else ""
+        if not ticket:
+            return self._out("no_payments", listen=False)
+        return self._out("complaint", ticket=" ".join(ticket), amount=fmt_amount(t["amount"]),
+                         name=self._name_for(t)["name"], ref=" ".join(t["ref"][-4:]), listen=False)
 
     def _saved_with(self, vpa: str) -> dict | None:
         return next((p for p in self.payees if p["upi"].lower() == vpa.lower()), None)
@@ -625,6 +721,6 @@ class Sessions:
         return s
 
     def reset(self, sid: str) -> None:
-        """Demo settings > Reset: forget this device's account, payees and payments."""
+        """Settings > Reset: forget this device's account, payees and payments."""
         self.items.pop(sid, None)
         self.db.forget(sid)

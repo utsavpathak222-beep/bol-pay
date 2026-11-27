@@ -156,3 +156,6 @@ main { flex: 1; display: flex; flex-direction: column; gap: 14px; padding-bottom
   .speak.listening .rings i { animation: none; opacity: 0.6; transform: scale(1.4); }
   .viewfinder .qr { transition: none; }
 }
+
+.examples { margin: .5rem 0 0; padding-left: 1.1rem; line-height: 1.6; }
+.examples li { margin: .25rem 0; }

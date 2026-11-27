@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS bank_txns (
   ref TEXT PRIMARY KEY, user_id TEXT, to_vpa TEXT, amount REAL, ts REAL, status TEXT, settle_as TEXT);
 CREATE TABLE IF NOT EXISTS directory (vpa TEXT PRIMARY KEY, name TEXT);
+CREATE TABLE IF NOT EXISTS mobiles (mobile TEXT PRIMARY KEY, vpa TEXT);
+CREATE TABLE IF NOT EXISTS complaints (id TEXT PRIMARY KEY, user_id TEXT, ref TEXT, ts REAL, status TEXT);
 """
 
 
@@ -73,6 +75,9 @@ class DB:
         with self.lock:
             self.conn.executemany("INSERT OR REPLACE INTO directory VALUES (?, ?)",
                                   [(r["vpa"].lower(), r["name"]) for r in rows])
+            # UPI number mapper: a mobile number that points to a UPI ID
+            self.conn.executemany("INSERT OR REPLACE INTO mobiles VALUES (?, ?)",
+                                  [(r["mobile"], r["vpa"].lower()) for r in rows if r.get("mobile")])
 
     def prune(self) -> None:
         cutoff = time.time() - KEEP_DAYS * 86400
@@ -84,7 +89,7 @@ class DB:
     def forget(self, uid: str) -> None:
         with self.lock:
             for table, col in (("users", "id"), ("payees", "user_id"), ("txns", "user_id"),
-                               ("accounts", "user_id"), ("bank_txns", "user_id")):
+                               ("accounts", "user_id"), ("bank_txns", "user_id"), ("complaints", "user_id")):
                 self.conn.execute(f"DELETE FROM {table} WHERE {col} = ?", (uid,))
 
 

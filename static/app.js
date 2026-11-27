@@ -16,13 +16,17 @@
   let session = store.get("bolpay-session");
   let recogLang = store.get("bolpay-lang") || "en-IN";
   let started = false, listening = false, speaking = false, recog = null, rec = null, gotResult = false;
-  let silenceTimer = null, hardStop = null, last = null, pendingTimer = null;
-  let useSarvam = false, phrasesOff = false;
+  let silenceTimer = null, hardStop = null, last = null, pendingTimer = null, waitTimer = null;
+  let useSarvam = false, phrasesOff = false, recorderBroken = false, userStop = false;
+  let rateMul = Number(store.get("bolpay-rate")) || 1;
+  // Questions the server holds open; the page asks it to cancel one left unanswered (like a UPI app's timeout).
+  const WAITING = new Set(["choose", "did_you_mean", "unusual", "confirm", "await_pin", "await_balance_pin", "confirm_remove"]);
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const Recorder = window.BolRecorder;
   const synth = window.speechSynthesis;
-  const canListen = () => (useSarvam && Recorder?.supported) || !!Recognition;
+  const sarvamOn = () => useSarvam && Recorder?.supported && !recorderBroken;
+  const canListen = () => sarvamOn() || !!Recognition;
 
   // ---------- sound cues ----------
   let audio = null;
@@ -35,11 +39,18 @@
       o.connect(g).connect(audio.destination); o.start(t); o.stop(t + ms / 1000 + 0.02);
     } catch { /* no audio: voice and text still work */ }
   }
-  const cue = { listen: () => tone(880, 120), stop: () => tone(440, 120), ok: () => { tone(660, 120); tone(990, 200, 0.13); },
-    bad: () => { tone(300, 160); tone(220, 240, 0.18); } };
+  const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* no vibration motor */ } };
+  const cue = { listen: () => tone(880, 120), stop: () => tone(440, 120),
+    ok: () => { tone(660, 120); tone(990, 200, 0.13); buzz(60); },
+    bad: () => { tone(300, 160); tone(220, 240, 0.18); buzz([80, 60, 80]); } };
 
   // ---------- server ----------
   const OFFLINE = { reply: "I could not reach Bol Pay. Check the internet and try again. Nothing was paid.", lang: "en", listen: false, card: null };
+  // After a PIN the bank may have paid even if the answer was lost, so never say "nothing was paid" then.
+  const UNSURE = {
+    en: "I lost the connection before the bank answered. Do not pay again. Say last payment in a minute to check.",
+    hi: "बैंक का जवाब आने से पहले कनेक्शन टूट गया। दोबारा मत भेजिए। एक मिनट बाद पिछला पेमेंट पूछिए।" };
+  const unsure = () => { const lang = last?.lang === "hi" ? "hi" : "en"; return { reply: UNSURE[lang], lang, listen: false, card: null }; };
   async function post(path, payload, raw) {
     setBusy(true);
     try {
@@ -55,6 +66,9 @@
 
   function render(data) {
     last = data;
+    clearTimeout(waitTimer);
+    if (WAITING.has(data.state)) waitTimer = setTimeout(() => send({ type: "timeout" }), 150000);
+    if (data.rate) setRate(data.rate === "slower" ? rateMul - 0.2 : rateMul + 0.25);
     el.reply.textContent = data.reply || "";
     el.reply.lang = data.lang === "hi" ? "hi" : "en";
     if (data.history) renderHistory(data.history);
@@ -89,7 +103,7 @@
       const u = new SpeechSynthesisUtterance(parts[i]);
       u.lang = lang === "hi" ? "hi-IN" : "en-IN";
       if (v) u.voice = v;
-      u.rate = slow ? 0.72 : 0.95;
+      u.rate = Math.min(2, (slow ? 0.72 : 0.95) * rateMul);
       clearTimeout(guard);
       guard = setTimeout(() => sayPart(i + 1), 2500 + parts[i].length * (slow ? 140 : 100));
       u.onend = () => sayPart(i + 1);
@@ -117,9 +131,17 @@
 
   function listen() {
     if (listening) return;
-    if (!canListen()) { document.querySelector(".drawer").open = true; el.input.focus(); return; }
+    if (!canListen()) { $("type-drawer").open = true; el.input.focus(); return; }
     stopSpeaking();
-    if (useSarvam && Recorder?.supported) listenSarvam(); else listenBrowser();
+    userStop = false;
+    if (sarvamOn()) listenSarvam(); else listenBrowser();
+  }
+  // Tapping while listening means "I have finished": send what was heard; if nothing was, just stop.
+  function finishTurn() {
+    userStop = true;
+    clearTimeout(silenceTimer);
+    if (rec) rec.stop();
+    if (recog) { try { recog.stop(); } catch { /* already stopped */ } }
   }
 
   // Sarvam path: record here, transcribe on the server with this user's payee names.
@@ -130,13 +152,14 @@
     let res;
     try { res = await rec.done; } catch (e) {
       listening = false; updateButton(); rec = null;
+      if (e?.name === "NoAudio") recorderBroken = true;   // this browser's audio engine stalls: use its recogniser
       micError(e?.name) || listenBrowser();
       return;
     }
     const cancelled = gotResult;
     listening = false; rec = null; updateButton();
     if (cancelled) return;
-    if (!res.spoke) { cue.stop(); send({ type: "no_speech" }); return; }
+    if (!res.spoke) { cue.stop(); if (!userStop) send({ type: "no_speech" }); return; }
     cue.stop(); el.heard.textContent = "…";
     const data = await post(`/api/listen?session=${encodeURIComponent(session || "")}`, res.wav, true);
     if (!data) { render(OFFLINE); return; }
@@ -189,7 +212,7 @@
       if (!gotResult && heardSoFar && heardSoFar.text) { submit(heardSoFar.text, heardSoFar.alts, heardSoFar.conf); return; }
       const heardNothing = listening && !gotResult;
       listening = false; updateButton(); clearTimeout(silenceTimer); clearTimeout(hardStop);
-      if (heardNothing) { cue.stop(); send({ type: "no_speech" }); }
+      if (heardNothing) { cue.stop(); if (!userStop) send({ type: "no_speech" }); }
     };
     // Nothing heard for 8 seconds after the mic opens counts as silence.
     recog.onaudiostart = () => { silenceTimer = setTimeout(() => { if (listening && !spoke && recog) recog.stop(); }, 8000); };
@@ -217,7 +240,7 @@
   }
   function setBusy(b) { el.speak.classList.toggle("busy", b); }
   el.speak.addEventListener("click", () => {
-    if (listening) { gotResult = true; stopListening(); cue.stop(); return; }
+    if (listening) { finishTurn(); return; }
     if (!started) { started = true; send({ type: "start" }); return; }
     listen();   // also interrupts a reply that is still being spoken
   });
@@ -238,6 +261,15 @@
     });
   });
   el.network.addEventListener("change", () => send({ type: "settings", network: el.network.value }));
+  // Voice speed: many screen-reader users listen fast; "speak slower" / "tez bolo" also change it.
+  function setRate(v) {
+    rateMul = Math.round(Math.max(0.6, Math.min(1.8, v)) * 100) / 100;
+    store.set("bolpay-rate", String(rateMul));
+    const sel = $("rate"); if (sel) sel.value = [...sel.options].reduce((a, o) =>
+      Math.abs(o.value - rateMul) < Math.abs(a - rateMul) ? o.value : a, sel.options[0].value);
+  }
+  setRate(rateMul);
+  $("rate").addEventListener("change", (e) => { setRate(Number(e.target.value)); speakOut(L().speedNow, last?.lang, false); });
   el.reset.addEventListener("click", async () => {
     if (!confirm("Delete this device's demo account, payees and payments, and start again?")) return;
     started = true; el.network.value = "ok";
@@ -251,7 +283,8 @@
   // Card labels follow the language of the last reply, like the voice does.
   const UI = {
     en: { speak: "Speak your answer", listening: "Listening… tap to stop", yesPay: "Yes, pay", noCancel: "No, cancel",
-      yes: "Yes", no: "No", confirm: "Confirm payment", newPayee: "New payee: not in your saved list", area: "Area",
+      yes: "Yes", no: "No", confirm: "Confirm payment", removeQ: "Remove this payee?", yesRemove: "Yes, remove",
+      balTitle: "Check your balance", balSub: "Enter your demo PIN, as in any UPI app.", checkBal: "Check balance", newPayee: "New payee: not in your saved list", area: "Area",
       bank: "Name at the bank", upi: "UPI ID", check: "Check the amount", mean: "Did you mean", more: "More than you usually pay",
       unverified: "The bank could not confirm this name. Pay only if you trust this code.",
       which: "Which one?", cancel: "Cancel", scan: "Scan a UPI QR code", addScan: "Add a payee",
@@ -263,9 +296,11 @@
       amtTo: (a, n) => `₹${a} to ${n}`, clear: "Clear", del: "Delete", delLabel: "Delete last digit", keypad: "PIN keypad",
       pay: (a) => `Pay ₹${a}`, digits: (n) => `${n} ${n === 1 ? "digit" : "digits"} entered`,
       setup: "Set up your demo account", setupNote: "Choose a 4-digit demo PIN. Do not use your real UPI PIN.",
+      speedNow: "This is how fast I will speak.",
       setupAgain: "Enter the same 4 digits again.", next: "Next", save: "Save PIN", noCode: "No QR code found in that photo." },
     hi: { speak: "बोलकर जवाब दें", listening: "सुन रहा हूँ… रोकने के लिए दबाएँ", yesPay: "हाँ, भेजो", noCancel: "नहीं, रद्द करो",
-      yes: "हाँ", no: "नहीं", confirm: "पेमेंट पक्का करें", newPayee: "नया पेयी: आपकी सूची में नहीं", area: "इलाका",
+      yes: "हाँ", no: "नहीं", confirm: "पेमेंट पक्का करें", removeQ: "यह पेयी हटाएँ?", yesRemove: "हाँ, हटाओ",
+      balTitle: "बैलेंस देखें", balSub: "डेमो पिन डालिए, जैसे हर यूपीआई ऐप में।", checkBal: "बैलेंस देखें", newPayee: "नया पेयी: आपकी सूची में नहीं", area: "इलाका",
       bank: "बैंक में नाम", upi: "UPI ID", check: "रकम जाँचें", mean: "क्या आपका मतलब", more: "आम तौर से ज़्यादा रकम",
       unverified: "बैंक यह नाम पक्का नहीं कर पाया। भरोसा हो तभी भेजें।",
       which: "कौन सा?", cancel: "रद्द करें", scan: "UPI QR कोड स्कैन करें", addScan: "पेयी जोड़ें",
@@ -277,6 +312,7 @@
       amtTo: (a, n) => `₹${a}, ${n} को`, clear: "मिटाएँ", del: "पीछे", delLabel: "आखिरी अंक हटाएँ", keypad: "पिन कीपैड",
       pay: (a) => `₹${a} भेजें`, digits: (n) => `${n} अंक डाले गए`,
       setup: "डेमो खाता बनाएँ", setupNote: "4 अंकों का डेमो पिन चुनें। अपना असली UPI पिन मत डालिए।",
+      speedNow: "मैं इतनी तेज़ी से बोलूँगा।",
       setupAgain: "वही 4 अंक फिर से डालें।", next: "आगे", save: "पिन सेव करें", noCode: "इस फोटो में QR कोड नहीं मिला।" },
   };
   const L = () => UI[last?.lang === "hi" ? "hi" : "en"];
@@ -303,14 +339,16 @@
         <dl class="facts"><dt>${u.area}</dt><dd>${esc(card.area)}</dd><dt>${u.bank}</dt><dd>${esc(card.reg)}</dd>
           <dt>${u.upi}</dt><dd>${esc(card.upi)}</dd></dl>${yesNo()}`;
     } else if (t === "yesno") {
-      html = `<h2 id="sheet-title">${card.warning ? u.check : u.mean}</h2>
+      html = `<h2 id="sheet-title">${card.remove ? u.removeQ : card.warning ? u.check : u.mean}</h2>
         <p class="who">${esc(card.text)}</p>
-        ${card.warning ? `<p class="flag">${u.more}</p>` : ""}${yesNo(u.yes, u.no)}`;
+        ${card.warning ? `<p class="flag">${u.more}</p>` : ""}${card.remove ? yesNo(u.yesRemove, u.no) : yesNo(u.yes, u.no)}`;
     } else if (t === "choose") {
       html = `<h2 id="sheet-title">${u.which}</h2>` + card.options.map((o) =>
         `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><b>${esc(o.name)}</b>
           <span>${esc(o.area)} · ${esc(o.last)}</span></button>`).join("") +
         `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">${u.cancel}</button></div>`;
+    } else if (t === "pin" && card.mode === "balance") {
+      html = keypadHtml(u.balTitle, u.balSub, card.error, u.checkBal);
     } else if (t === "pin") {
       html = keypadHtml(u.pin, esc(u.amtTo(card.amount, card.reg)), card.error, esc(u.pay(card.amount)));
     } else if (t === "setup") {
@@ -339,7 +377,8 @@
     el.sheet.hidden = false;
     document.body.style.overflow = "hidden";
     const title = $("sheet-title"); if (title) { title.tabIndex = -1; title.focus(); }
-    if (t === "pin") wireKeypad((pin) => post("/api/pin", { session, pin }).then((d) => render(d || OFFLINE)), card.error);
+    if (t === "pin") wireKeypad((pin) => post("/api/pin", { session, pin })
+      .then((d) => render(d || (card.mode === "balance" ? OFFLINE : unsure()))), card.error);
     if (t === "setup") wireSetup();
     if (t === "scan") $("qr-photo").addEventListener("change", photoScan);
   }
@@ -494,14 +533,16 @@
   }
   fetch("/api/status").then((r) => r.json()).then((s) => {
     el.ai.textContent = s.ai; useSarvam = !!s.stt_key_set; showStt();
-    // The brief asks that a missing key is visible on the main screen, not only in Demo settings.
+    // The brief asks that a missing key is visible on the main screen, not only in Settings.
     if (!s.stt_key_set) { $("key-note").textContent = "Sarvam key not set: using the browser's speech recogniser."; $("key-note").hidden = false; }
   }).catch(() => { el.ai.textContent = ""; });
   if (!Recognition && !Recorder?.supported) {
     el.mic.textContent = "Voice input is not supported in this browser. Use Chrome or Edge, or Type instead.";
-    document.querySelector(".drawer").open = true;
+    $("type-drawer").open = true;
   }
   if (synth) synth.onvoiceschanged = () => synth.getVoices();
+  // The app speaks every reply itself, so a screen reader should not read the same text a second time.
+  if (synth) el.reply.setAttribute("aria-live", "off");
   post("/api/turn", { session, event: { type: "settings", network: "ok" } }).then((d) => {
     if (d && d.card?.type === "setup") { render(d); return; }   // first run: show the PIN set-up at once
     if (d) { last = d; if (d.history) renderHistory(d.history); }

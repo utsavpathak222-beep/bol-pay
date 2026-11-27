@@ -15,8 +15,8 @@ T = {
         "hi": "बोल पे तैयार है। किसको पैसे भेजने हैं?",
     },
     "help": {
-        "en": "Say who to pay and how much, like: pay Gupta Dairy 60. You can also ask: how much did I spend today? Say stop at any time to cancel.",
-        "hi": "बोलिए किसको कितने भेजने हैं, जैसे: गुप्ता डेयरी को 60 रुपये भेजो। आप पूछ भी सकते हैं: आज कितना खर्च हुआ? रद्द करने के लिए कभी भी रुको बोलिए।",
+        "en": "Say who to pay and how much, like: pay Gupta Dairy 60, or pay a mobile number. You can ask: what is my balance, last 3 payments, or read the reference. Say scan code to pay a new shop, speak slower or faster to change my speed, and stop at any time to cancel.",
+        "hi": "बोलिए किसको कितने भेजने हैं, जैसे: गुप्ता डेयरी को 60 रुपये भेजो, या कोई मोबाइल नंबर बोलिए। आप पूछ सकते हैं: कितना पैसा है, पिछले तीन पेमेंट, या रेफरेंस बताओ। नई दुकान के लिए स्कैन कोड बोलिए, धीरे या तेज़ बोलने को कहिए, और रद्द करने के लिए कभी भी रुको बोलिए।",
     },
     "ask_payee": {"en": "Who do you want to pay?", "hi": "किसको पैसे भेजने हैं?"},
     "ask_payee_amount": {"en": "{amount} rupees. Who do you want to pay?", "hi": "{amount} रुपये। किसको भेजने हैं?"},
@@ -115,8 +115,8 @@ T = {
         "hi": "पिन गलत है। {tries} बचे हैं। फिर से डालिए, या रुको बोलिए।",
     },
     "pin_locked": {
-        "en": "Too many wrong PINs, so payments are locked for 24 hours. Nothing was paid. You can reset the demo account in Demo settings.",
-        "hi": "कई बार गलत पिन डाला गया, इसलिए 24 घंटे के लिए पेमेंट बंद हैं। कोई पैसा नहीं गया। डेमो सेटिंग्स में डेमो खाता रीसेट कर सकते हैं।",
+        "en": "Too many wrong PINs, so payments are locked for 24 hours. Nothing was paid. You can reset the demo account in Settings.",
+        "hi": "कई बार गलत पिन डाला गया, इसलिए 24 घंटे के लिए पेमेंट बंद हैं। कोई पैसा नहीं गया। सेटिंग्स में डेमो खाता रीसेट कर सकते हैं।",
     },
     "low_balance": {
         "en": "Your demo balance is {balance} rupees, which is not enough. Nothing was paid.",
@@ -135,6 +135,38 @@ T = {
         "hi": "अपडेट: {reg} को {amount} रुपये का पेंडिंग पेमेंट नहीं हुआ। पैसा आपके खाते में वापस आ गया। डेमो बैलेंस {balance} रुपये।",
     },
     "balance": {"en": "Your demo balance is {balance} rupees.", "hi": "आपका डेमो बैलेंस {balance} रुपये है।"},
+    "balance_pin": {
+        "en": "To check your balance, enter your PIN on the keypad, as in any UPI app.",
+        "hi": "बैलेंस देखने के लिए कीपैड पर पिन डालिए, जैसे हर यूपीआई ऐप में होता है।",
+    },
+    "timed_out": {
+        "en": "That took too long, so I cancelled it for safety. Nothing was paid.",
+        "hi": "बहुत देर हो गई, इसलिए सुरक्षा के लिए रद्द कर दिया। कोई पैसा नहीं गया।",
+    },
+    "mobile_unknown": {
+        "en": "No UPI ID is linked to the mobile number ending {last4}. Nothing was paid.",
+        "hi": "{last4} पर खत्म होने वाले मोबाइल नंबर से कोई यूपीआई आईडी जुड़ी नहीं है। कोई पैसा नहीं गया।",
+    },
+    "remove_confirm": {
+        "en": "Remove {name}, {area}, from your saved payees? Say yes or no.",
+        "hi": "{name}, {area} को आपकी सूची से हटा दूँ? हाँ या नहीं बोलिए।",
+    },
+    "remove_which": {
+        "en": "Which payee do you want to remove? Say their full name, like: remove Raju.",
+        "hi": "किसे हटाना है? पूरा नाम बोलिए, जैसे: राजू को हटाओ।",
+    },
+    "removed": {"en": "Removed {name}. Your past payments still show in the history.", "hi": "{name} को हटा दिया। पुराने पेमेंट हिस्ट्री में दिखते रहेंगे।"},
+    "not_removed": {"en": "Okay, {name} stays in your list.", "hi": "ठीक है, {name} सूची में रहेंगे।"},
+    "reference": {
+        "en": "Your last payment, {amount} rupees to {name}, has reference number {digits}.",
+        "hi": "आपके आखिरी पेमेंट, {name} को {amount} रुपये, का रेफरेंस नंबर है {digits}।",
+    },
+    "complaint": {
+        "en": "Complaint {ticket} raised with the test bank for {amount} rupees to {name}, reference ending {ref}. In the live version this goes to your bank through UPI Help.",
+        "hi": "{name} को {amount} रुपये, रेफरेंस के आखिरी अंक {ref}, पर टेस्ट बैंक में शिकायत {ticket} दर्ज हो गई। असली ऐप में यह यूपीआई हेल्प से आपके बैंक को जाएगी।",
+    },
+    "slower": {"en": "Okay, I will speak slower.", "hi": "ठीक है, अब धीरे बोलूँगा।"},
+    "faster": {"en": "Okay, I will speak faster.", "hi": "ठीक है, अब तेज़ बोलूँगा।"},
     "vpa_invalid": {
         "en": "The bank could not find the UPI ID {vpa}. Nothing was paid.",
         "hi": "बैंक को यूपीआई आईडी {vpa} नहीं मिली। कोई पैसा नहीं गया।",

@@ -98,6 +98,7 @@ class Parsed:
     payee_query: str = ""
     intents: set[str] = field(default_factory=set)
     vpa: str = ""
+    mobile: str = ""
 
 
 def normalize(text: str) -> str:
@@ -229,10 +230,47 @@ def find_intents(text: str, tokens: list[str]) -> set[str]:
     if any(p in joined for p in (" last three ", " last 3 ", " recent payments ", " pichle teen ", " पिछले तीन ",
                                  " पिछले 3 ", " last few ")):
         found.add("recent")
+    if any(p in joined for p in (" reference ", " ref ", " utr ", " transaction id ", " रेफरेंस ", " रेफ़रेंस ")):
+        found.add("reference")
+    if any(p in joined for p in (" complaint ", " complain ", " shikayat ", " शिकायत ", " not received ",
+                                 " didn't reach ", " did not reach ", " nahi mila ", " nahi pahuncha ",
+                                 " नहीं मिला ", " नहीं पहुंचा ", " नहीं पहुँचा ", " नहीं पहुँचे ", " नहीं पहुंचे ", " nahi pahunche ", " report a problem ")):
+        found.add("complaint")
+    if any(p in joined for p in (" remove ", " delete ", " hatao ", " hata do ", " हटाओ ", " हटा दो ", " हटाइए ")):
+        found.add("remove_payee")
+    if any(p in joined for p in (" slower ", " slowly ", " slow down ", " dheere ", " dhire ", " धीरे ")):
+        found.add("slower")
+    if any(p in joined for p in (" faster ", " speed up ", " tez ", " तेज़ ", " तेज ", " jaldi bolo ")):
+        found.add("faster")
     if any(p in joined for p in (" last payment ", " last paid ", " pichla ", " pichhla ", " aakhri ", " akhri ",
                                  " पिछला ", " पिछली ", " आखिरी ", " आख़िरी ", " last transaction ")):
         found.add("last_payment")
     return found
+
+
+DIGIT_WORDS = {"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+               "seven": "7", "eight": "8", "nine": "9", "शून्य": "0"}
+
+
+def find_mobile(tokens: list[str]) -> tuple[str, tuple[int, int] | None]:
+    """A 10-digit Indian mobile number, typed or spoken in groups ("98765 43210", "+91 98765...",
+    "nine eight seven ..."). Returns the number and the token span it used."""
+    for i in range(len(tokens)):
+        digits = ""
+        for j in range(i, min(len(tokens), i + 12)):
+            t = tokens[j]
+            if t.isdigit():
+                digits += t
+            elif t in DIGIT_WORDS:
+                digits += DIGIT_WORDS[t]
+            else:
+                break
+            core = digits[2:] if len(digits) == 12 and digits.startswith("91") else                 digits[1:] if len(digits) == 11 and digits.startswith("0") else digits
+            if len(core) == 10 and core[0] in "6789":
+                return core, (i, j + 1)
+            if len(digits) > 12:
+                break
+    return "", None
 
 
 def find_vpa(text: str, tokens: list[str]) -> str:
@@ -264,7 +302,11 @@ def parse(text: str) -> Parsed:
     norm = normalize(text)
     tokens = norm.split()
     vpa = find_vpa(text, tokens)
-    if vpa:   # digits inside a UPI ID ("raju2@ybl") are not an amount
+    mobile, mspan = ("", None) if vpa else find_mobile(tokens)
+    if mobile:   # the phone number is who, not how much
+        rest = tokens[:mspan[0]] + tokens[mspan[1]:]
+        amount, span = find_amount(rest)
+    elif vpa:   # digits inside a UPI ID ("raju2@ybl") are not an amount
         vpa_words = normalize(vpa.replace("@", " ").replace(".", " ")).split()
         tokens_for_amount = [t for t in tokens if t not in vpa_words]
         amount, _ = find_amount(tokens_for_amount)
@@ -276,7 +318,8 @@ def parse(text: str) -> Parsed:
         intents.discard("last_payment")
         amount, span = None, None
     return Parsed(text=text, tokens=tokens, lang=detect_lang(text, tokens), amount=amount,
-                  payee_query="" if vpa else payee_query(tokens, span), intents=intents, vpa=vpa)
+                  payee_query="" if (vpa or mobile) else payee_query(tokens, span), intents=intents, vpa=vpa,
+                  mobile=mobile)
 
 
 ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",

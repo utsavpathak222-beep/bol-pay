@@ -96,13 +96,76 @@ def test_pending_then_reversed():
     r = s.handle({"type": "check_pending"})
     assert r["card"]["type"] == "reversed" and "back in your account" in r["reply"]
     assert s.txns[-1]["status"] == "reversed"
-    assert "25000" in say(s, "what is my balance")["reply"]
+    say(s, "what is my balance")
+    assert "25000" in s.submit_pin("1234")["reply"]
 
 
-def test_balance_question_in_hindi():
+def test_balance_question_in_hindi_needs_the_pin():
     s = Session()
     r = say(s, "kitna paisa hai")
-    assert r["lang"] == "hi" and "25000" in r["reply"]
+    assert r["lang"] == "hi" and r["card"] == {"type": "pin", "mode": "balance"} and "25000" not in r["reply"]
+    wrong = s.submit_pin("9999")
+    assert wrong["card"]["mode"] == "balance" and "2" in wrong["reply"]
+    assert "25000" in s.submit_pin("1234")["reply"] and s.state == "ready"
+
+
+def test_pay_a_mobile_number():
+    s = Session()
+    r = say(s, "pay 98765 43210 500 rupees")
+    assert r["card"]["type"] == "confirm" and r["card"]["reg"] == "Priya Sharma" and r["card"]["amount"] == "500"
+    say(s, "yes")
+    assert s.submit_pin("1234")["card"]["type"] == "done"
+
+
+def test_mobile_number_spoken_as_digits_and_unknown_number():
+    s = Session()
+    r = say(s, "send 200 to nine one two three four five six seven eight zero")
+    assert r["card"]["reg"] == "Ramesh Prasad" and r["card"]["amount"] == "200"
+    s = Session()
+    r = say(s, "pay 9000000001 100")
+    assert "ending 0 0 0 1" in r["reply"] and s.state == "ready"
+
+
+def test_pin_screen_times_out():
+    s = Session()
+    say(s, "pay gupta dairy 60")
+    say(s, "yes")
+    s.pin_at -= 1000
+    r = s.submit_pin("1234")
+    assert "Nothing was paid" in r["reply"] and not [t for t in s.txns if t["amount"] == 60 and t["status"] != "success"]
+    say(s, "pay gupta dairy 60")
+    r = s.handle({"type": "timeout"})
+    assert "Nothing was paid" in r["reply"] and s.state == "ready"
+
+
+def test_remove_a_payee_needs_a_yes():
+    s = Session()
+    n = len(s.payees)
+    r = say(s, "remove Raju")
+    assert r["card"]["type"] == "yesno" and "Raju" in r["reply"]
+    say(s, "no")
+    assert len(s.payees) == n
+    say(s, "remove Raju")
+    assert "Removed" in say(s, "yes")["reply"] and len(s.payees) == n - 1
+    assert "not one of your payees" in say(s, "pay raju 90")["reply"] or s.state != "confirm"
+
+
+def test_reference_and_complaint_on_last_payment():
+    s = Session()
+    say(s, "pay gupta dairy 60")
+    say(s, "yes")
+    s.submit_pin("1234")
+    ref = s.txns[-1]["ref"]
+    r = say(s, "read the reference number")
+    assert r["slow"] and " ".join(ref[:4]) in r["reply"]
+    r = say(s, "payment not received, raise a complaint")
+    assert "Complaint" in r["reply"] and " ".join(ref[-4:]) in r["reply"]
+
+
+def test_speak_slower_and_faster():
+    s = Session()
+    assert say(s, "speak slower")["rate"] == "slower"
+    assert say(s, "thoda tez bolo")["rate"] == "faster"
 
 
 def test_confirm_reads_bank_registered_name():
