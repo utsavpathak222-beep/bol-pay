@@ -114,7 +114,6 @@ no keys", Sarvam failing and malformed or oversized requests.
 
 Bol Pay was built by voice as well as for voice. I used Wispr Flow to dictate the requirements, the prompts
 to my AI coding tool (Claude Code) and the first drafts of this README and the pitch deck, then edited them.
-The demo video shows one prompt being dictated this way.
 
 ## Compared with UPI apps today
 

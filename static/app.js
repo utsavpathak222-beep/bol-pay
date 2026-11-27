@@ -89,7 +89,8 @@
   let stopSpeaking = () => {};
   function speakOut(text, lang, slow, after) {
     if (!synth || !text) { after && after(); return; }
-    synth.cancel();
+    // End the previous reply first, or its sentence timers keep queueing old sentences after the new ones.
+    stopSpeaking(); synth.cancel();
     // Chrome cuts off long utterances (~15 s) and then never fires onend, so speak sentence by sentence.
     const parts = text.match(/[^.?!।]+[.?!।]?/g)?.map((x) => x.trim()).filter(Boolean) || [text];
     const v = pickVoice(lang);
