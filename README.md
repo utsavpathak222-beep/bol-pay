@@ -110,6 +110,12 @@ uv run pytest
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
 no keys", Sarvam failing and malformed or oversized requests.
 
+## Built with Wispr Flow
+
+Bol Pay was built by voice as well as for voice. I used Wispr Flow to dictate the requirements, the prompts
+to my AI coding tool (Claude Code) and the first drafts of this README and the pitch deck, then edited them.
+The demo video shows one prompt being dictated this way.
+
 ## Compared with UPI apps today
 
 | | GPay / PhonePe / Paytm / BHIM | Hello! UPI (NPCI) | Bol Pay |
