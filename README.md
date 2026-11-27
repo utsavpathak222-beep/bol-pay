@@ -125,3 +125,15 @@ no keys", Sarvam failing and malformed or oversized requests.
 ## Optional keys
 
 Copy `.env.example` to `.env` and set `SARVAM_API_KEY` (speech) and/or `GEMINI_API_KEY`. Never commit `.env`.
+
+`docker compose up` needs none of these. Every variable the app reads:
+
+| Variable | Needed? | Default | What it does |
+|---|---|---|---|
+| `SARVAM_API_KEY` | Optional | not set | Sarvam speech recognition with your payee names. Not set: the browser's recogniser, and the screen says "Sarvam key not set" |
+| `SARVAM_MODEL` | Optional | `saaras:v4` | Sarvam model |
+| `SARVAM_MODE` | Optional | `codemix` | Hindi in Devanagari, English words in Latin |
+| `GEMINI_API_KEY` | Optional | not set | AI fallback when the built-in parser finds neither who nor how much. Not set: Settings says "key not set" |
+| `GEMINI_MODEL` | Optional | `gemini-flash-latest` | Gemini model |
+| `BOLPAY_DB` | Set by docker-compose | `/srv/data/bolpay.db` | SQLite file (kept in a Docker volume) |
+| `RAIL` | Optional | `sandbox` | Payment rail. Only the built-in test bank exists today |
