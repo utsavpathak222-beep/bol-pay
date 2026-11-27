@@ -54,6 +54,10 @@ First run: Bol Pay asks you to choose a 4-digit demo PIN (entered twice) and ope
   Bol Pay says "do not pay again" instead of guessing whether the money went.
 - **Voice:** "speak slower" / "tez bolo", or Settings > Voice speed. Tap the Speak button again when you finish
   speaking to send at once; otherwise it sends after a short pause. Results also vibrate on a phone.
+  Space bar works as the Speak button on a keyboard. While Bol Pay listens, the bars on the button follow your voice.
+- **Screen:** "Pay again" shortcuts for recent payees (one tap starts the same voice flow), a step bar on every
+  payment card (Who, Check, PIN, Done), a receipt after each payment, and a passbook-style payment list.
+  Built for low vision: Atkinson Hyperlegible type, large targets, light and dark themes, reduced motion respected.
 - **QR scanning by ear:** beeps rise as the code nears the centre of the camera, then a lock sound. Works with
   the phone camera (barcode detection), the laptop camera (jsQR), or a photo of the code.
 - **Bank results spoken:** paid (with balance), wrong PIN (tries left, locked after 3), not enough balance,
@@ -101,7 +105,7 @@ uv sync
 uv run pytest
 ```
 
-123 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation
+124 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation
   (including corrections mid-question and odd answers),
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
 no keys", Sarvam failing and malformed or oversized requests.

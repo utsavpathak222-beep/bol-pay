@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#102A43">
+  <meta name="theme-color" content="#0E2238">
   <title>Bol Pay</title>
   <meta name="description" content="Pay by UPI by speaking. A voice-first prototype for blind and low-vision users. Demo only: a test bank with demo money, no real payments.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -17,82 +17,100 @@
 <body>
   <a class="skip" href="#speak">Skip to the Speak button</a>
 
-  <header class="bar">
-    <h1 class="brand">Bol Pay</h1>
-    <div class="lang" role="group" aria-label="Listening language">
-      <button type="button" data-lang="en-IN" aria-pressed="true">English</button>
-      <button type="button" data-lang="hi-IN" aria-pressed="false" lang="hi">हिंदी</button>
-    </div>
-  </header>
+  <div class="app">
+    <header class="bar">
+      <h1 class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Bol Pay</h1>
+      <div class="lang" role="group" aria-label="Listening language">
+        <button type="button" data-lang="en-IN" aria-pressed="true">English</button>
+        <button type="button" data-lang="hi-IN" aria-pressed="false" lang="hi">हिंदी</button>
+      </div>
+    </header>
 
-  <p class="demo-note">Demo: a test bank with demo money. No real money moves.</p>
-  <p class="demo-note" id="key-note" hidden></p>
+    <p class="demo-pill"><span class="dot" aria-hidden="true"></span>Demo: a test bank with demo money. No real money moves.</p>
+    <p class="demo-pill warn" id="key-note" hidden></p>
 
-  <main id="main">
-    <section class="talk" aria-label="Conversation">
-      <p id="reply" class="reply" aria-live="polite">Press Speak, then say who to pay and how much.</p>
-      <p class="heard"><span class="heard-label">You said</span> <span id="heard">…</span></p>
-    </section>
+    <main id="main">
+      <div class="col-talk">
+        <section class="talk" aria-label="Conversation">
+          <p class="who-says" aria-hidden="true">Bol Pay</p>
+          <p id="reply" class="reply" aria-live="polite">Press Speak, then say who to pay and how much.</p>
+          <p class="heard"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg><span class="heard-label">You said</span> <span id="heard">nothing yet</span></p>
+        </section>
 
-    <button id="speak" class="speak" type="button" aria-describedby="speak-hint">
-      <span class="rings" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="speak-label" id="speak-label">Speak</span>
-      <span class="speak-hint" id="speak-hint">Tap anywhere here and talk. Say “stop” to cancel at any time.</span>
-    </button>
-
-    <details class="drawer">
-      <summary>What you can say</summary>
-      <ul class="examples">
-        <li>“Pay Gupta Dairy 60” <span lang="hi">· “राजू को 90 रुपये भेजो”</span></li>
-        <li>“Pay 98765 43210 500 rupees” (a mobile number)</li>
-        <li>“Pay priya dot sharma at okbank 100” or “Scan code”</li>
-        <li>“What is my balance?” <span lang="hi">· “कितना पैसा है?”</span></li>
-        <li>“Last 3 payments” · “How much did I pay Gupta Dairy this month?”</li>
-        <li>“Read the reference” · “Payment not received” (raises a complaint)</li>
-        <li>“Add payee” · “Remove Raju”</li>
-        <li>“Repeat” · “Speak slower” · “Stop”</li>
-      </ul>
-    </details>
-
-    <details class="drawer" id="type-drawer">
-      <summary>Type instead</summary>
-      <form id="typed" class="typed">
-        <label for="typed-input">What do you want to do?</label>
-        <div class="typed-row">
-          <input id="typed-input" autocomplete="off" placeholder="e.g. Sharma General Store ko 250 bhejo">
-          <button type="submit">Send</button>
+        <div class="speak-wrap">
+          <button id="speak" class="speak" type="button" aria-describedby="speak-hint">
+            <span class="halo" aria-hidden="true"></span>
+            <span class="orb" aria-hidden="true">
+              <svg class="mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
+              <span class="bars"><i></i><i></i><i></i><i></i><i></i></span>
+            </span>
+            <span class="speak-label" id="speak-label">Speak</span>
+          </button>
+          <p class="speak-hint" id="speak-hint">Tap and talk, or press Space. Say “stop” to cancel at any step.</p>
         </div>
-      </form>
-    </details>
+      </div>
 
-    <details class="drawer">
-      <summary>Recent payments</summary>
-      <ul id="history" class="history"></ul>
-    </details>
+      <div class="col-side">
+        <section class="panel" id="quick-panel" aria-labelledby="quick-title" hidden>
+          <h2 class="panel-title" id="quick-title">Pay again</h2>
+          <div class="chips" id="quick"></div>
+        </section>
 
-    <details class="drawer">
-      <summary>Settings</summary>
-      <label class="net" for="rate">Voice speed
-        <select id="rate">
-          <option value="0.8">Slow</option>
-          <option value="1">Normal</option>
-          <option value="1.25">Fast</option>
-          <option value="1.5">Very fast</option>
-        </select></label>
-      <label class="net" for="network">Bank network (demo)
-        <select id="network">
-          <option value="ok">Normal</option>
-          <option value="drop_success">Times out, then goes through</option>
-          <option value="drop_reversal">Times out, then fails and money returns</option>
-        </select></label>
-      <p class="status" id="ai-status">Checking AI fallback…</p>
-      <p class="status" id="stt-status"></p>
-      <p class="status" id="mic-status"></p>
-      <button type="button" class="reset-btn" id="reset">Reset demo account</button>
-    </details>
-  </main>
+        <section class="panel" aria-labelledby="hist-title">
+          <h2 class="panel-title" id="hist-title">Recent payments</h2>
+          <ul id="history" class="history"><li class="empty">Your payments will show here.</li></ul>
+        </section>
 
-  <!-- One full-screen card at a time: confirm, choose, PIN, scan, result -->
+        <details class="panel drawer">
+          <summary>What you can say</summary>
+          <ul class="examples">
+            <li><b>“Pay Gupta Dairy 60”</b> <span lang="hi">“राजू को 90 रुपये भेजो”</span></li>
+            <li><b>“Pay 98765 43210 500 rupees”</b> a mobile number</li>
+            <li><b>“Pay priya dot sharma at okbank 100”</b> or “Scan code”</li>
+            <li><b>“What is my balance?”</b> <span lang="hi">“कितना पैसा है?”</span></li>
+            <li><b>“Last 3 payments”</b> “How much did I pay Gupta Dairy this month?”</li>
+            <li><b>“Read the reference”</b> “Payment not received” raises a complaint</li>
+            <li><b>“Add payee”</b> “Remove Raju”</li>
+            <li><b>“Repeat”</b> “Speak slower” “Stop”</li>
+          </ul>
+        </details>
+
+        <details class="panel drawer" id="type-drawer">
+          <summary>Type instead</summary>
+          <form id="typed" class="typed">
+            <label for="typed-input">What do you want to do?</label>
+            <div class="typed-row">
+              <input id="typed-input" autocomplete="off" placeholder="Sharma General Store ko 250 bhejo">
+              <button type="submit">Send</button>
+            </div>
+          </form>
+        </details>
+
+        <details class="panel drawer">
+          <summary>Settings</summary>
+          <label class="net" for="rate">Voice speed
+            <select id="rate">
+              <option value="0.8">Slow</option>
+              <option value="1">Normal</option>
+              <option value="1.25">Fast</option>
+              <option value="1.5">Very fast</option>
+            </select></label>
+          <label class="net" for="network">Bank network (demo)
+            <select id="network">
+              <option value="ok">Normal</option>
+              <option value="drop_success">Times out, then goes through</option>
+              <option value="drop_reversal">Times out, then fails and money returns</option>
+            </select></label>
+          <p class="status" id="ai-status">Checking AI fallback…</p>
+          <p class="status" id="stt-status"></p>
+          <p class="status" id="mic-status"></p>
+          <button type="button" class="reset-btn" id="reset">Reset demo account</button>
+        </details>
+      </div>
+    </main>
+  </div>
+
+  <!-- One card at a time: confirm, choose, PIN, scan, result -->
   <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
     <div class="sheet-body" id="sheet-body"></div>
   </div>

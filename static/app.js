@@ -72,6 +72,7 @@
     el.reply.textContent = data.reply || "";
     el.reply.lang = data.lang === "hi" ? "hi" : "en";
     if (data.history) renderHistory(data.history);
+    if (data.payees) renderQuick(data.payees);
     renderCard(data.card);
     const t = data.card?.type;
     const keypad = t === "pin" || t === "setup";
@@ -155,11 +156,14 @@
   // Sarvam path: record here, transcribe on the server with this user's payee names.
   async function listenSarvam() {
     gotResult = false;
-    rec = Recorder.record({ onSpeech: () => { el.heard.textContent = "…"; } });
+    el.speak.classList.remove("nolevel");
+    const heardBefore = el.heard.textContent;
+    rec = Recorder.record({ onSpeech: () => { el.heard.textContent = "…"; },
+      onLevel: (v) => el.speak.style.setProperty("--lvl", Math.min(1, v * 9).toFixed(2)) });
     listening = true; updateButton(); cue.listen(); el.heard.textContent = "…";
     let res;
     try { res = await rec.done; } catch (e) {
-      listening = false; updateButton(); rec = null;
+      listening = false; updateButton(); rec = null; el.heard.textContent = heardBefore;
       if (e?.name === "NoAudio") recorderBroken = true;   // this browser's audio engine stalls: use its recogniser
       micError(e?.name) || listenBrowser();
       return;
@@ -185,6 +189,7 @@
   // Browser path: Chrome Web Speech, told the payee names where Chrome supports phrase hints.
   function listenBrowser() {
     if (!Recognition) { el.input.focus(); return; }
+    el.speak.classList.add("nolevel");
     recog = new Recognition();
     recog.lang = recogLang; recog.interimResults = true; recog.maxAlternatives = 3; recog.continuous = false;
     const hints = last?.hints || [];
@@ -241,8 +246,9 @@
   function updateButton() {
     el.speak.classList.toggle("listening", listening);
     el.speak.classList.toggle("speaking", speaking && !listening);
-    el.label.textContent = listening ? "Listening…" : speaking ? "Tap to talk" : "Speak";
-    el.speak.setAttribute("aria-label", listening ? "Listening. Tap to stop." : "Speak");
+    el.label.textContent = listening ? "Listening" : speaking ? "Tap to talk" : "Speak";
+    el.speak.setAttribute("aria-label", listening ? "Listening. Tap when you have finished." : "Speak");
+    if (!listening) el.speak.style.setProperty("--lvl", "0");
     const cardSpeak = el.body.querySelector('[data-act="speak"]');
     if (cardSpeak) cardSpeak.textContent = listening ? L().listening : L().speak;
   }
@@ -300,7 +306,8 @@
       camera: "Use the camera", photo: "Choose a photo of the code", demo: "Run the demo scan",
       pending: "Payment pending", paid: "Paid", reversed: "Payment failed, money returned", to: (n) => `to ${n}`,
       ref: (r) => `Reference ends ${r}`, balance: (b) => `Demo balance ₹${b}`,
-      again: "Do not pay again. I will tell you when it is confirmed.", done: "Done", pin: "Enter your demo PIN",
+      again: "Do not pay again. I will tell you when it is confirmed.", refLabel: "Reference ends", balLabel: "Demo balance left",
+      lockNote: "Demo PIN. Never spoken, never stored.", done: "Done", pin: "Enter your demo PIN",
       amtTo: (a, n) => `₹${a} to ${n}`, clear: "Clear", del: "Delete", delLabel: "Delete last digit", keypad: "PIN keypad",
       pay: (a) => `Pay ₹${a}`, digits: (n) => `${n} ${n === 1 ? "digit" : "digits"} entered`,
       setup: "Set up your demo account", setupNote: "Choose a 4-digit demo PIN. Do not use your real UPI PIN.",
@@ -316,7 +323,8 @@
       camera: "कैमरा चलाएँ", photo: "कोड की फोटो चुनें", demo: "डेमो स्कैन चलाएँ",
       pending: "पेमेंट पेंडिंग", paid: "भेज दिया", reversed: "पेमेंट नहीं हुआ, पैसे वापस", to: (n) => `${n} को`,
       ref: (r) => `रेफरेंस के आखिरी अंक ${r}`, balance: (b) => `डेमो बैलेंस ₹${b}`,
-      again: "दोबारा मत भेजिए। पक्का होते ही बताऊँगा।", done: "ठीक है", pin: "डेमो पिन डालें",
+      again: "दोबारा मत भेजिए। पक्का होते ही बताऊँगा।", refLabel: "रेफरेंस के आखिरी अंक", balLabel: "बचा डेमो बैलेंस",
+      lockNote: "डेमो पिन। न बोला जाता है, न सेव होता है।", done: "ठीक है", pin: "डेमो पिन डालें",
       amtTo: (a, n) => `₹${a}, ${n} को`, clear: "मिटाएँ", del: "पीछे", delLabel: "आखिरी अंक हटाएँ", keypad: "पिन कीपैड",
       pay: (a) => `₹${a} भेजें`, digits: (n) => `${n} अंक डाले गए`,
       setup: "डेमो खाता बनाएँ", setupNote: "4 अंकों का डेमो पिन चुनें। अपना असली UPI पिन मत डालिए।",
@@ -324,6 +332,27 @@
       setupAgain: "वही 4 अंक फिर से डालें।", next: "आगे", save: "पिन सेव करें", noCode: "इस फोटो में QR कोड नहीं मिला।" },
   };
   const L = () => UI[last?.lang === "hi" ? "hi" : "en"];
+  // Indian digit grouping on screen (24,940; 1,00,000); the voice reads amounts its own way.
+  const money = (x) => { const n = Number(x); return Number.isFinite(n) ?
+    n.toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }) : esc(x); };
+  const ICON = {
+    check: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.6 8 11 4.6-1.4 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4-6.3 6.3Z"/></svg>',
+    warn: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 21h22L12 2 1 21Zm12-3h-2v-2h2v2Zm0-4h-2v-4h2v4Z"/></svg>',
+    lock: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 8h-1V6a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2Zm-5 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2Z"/></svg>',
+  };
+  // Initials in a coloured circle: a sighted helper can spot the payee at a glance.
+  function avatar(name) {
+    const words = String(name || "?").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/);
+    const ini = (words[0]?.[0] || "?") + (words.length > 1 ? words[words.length - 1][0] : "");
+    let h = 0; for (const c of String(name)) h = (h * 31 + c.codePointAt(0)) >>> 0;
+    return `<span class="av c${h % 5}" aria-hidden="true">${esc(ini.toUpperCase())}</span>`;
+  }
+  const STEPS = { en: ["Who", "Check", "PIN", "Done"], hi: ["किसे", "जाँचें", "पिन", "हो गया"] };
+  function steps(n) {
+    const names = STEPS[last?.lang === "hi" ? "hi" : "en"];
+    return `<ol class="steps" aria-label="Step ${n} of 4">${names.map((x, i) =>
+      `<li class="${i + 1 < n ? "done" : i + 1 === n ? "now" : ""}"${i + 1 === n ? ' aria-current="step"' : ""}>${x}</li>`).join("")}</ol>`;
+  }
   // Cards cover the big Speak button, so each card that waits for an answer gets its own.
   const speakBtn = () => (canListen() ? `<button class="btn btn-plain" data-act="speak">${L().speak}</button>` : "");
   function yesNo(yes = L().yesPay, no = L().noCancel) {
@@ -340,25 +369,29 @@
     const u = L();
     el.body.lang = last?.lang === "hi" ? "hi" : "en";
     if (t === "confirm") {
-      html = `<h2 id="sheet-title">${u.confirm}</h2>
-        <p class="big-amount">₹${esc(card.amount)}</p>
-        <p class="who">${esc(card.name)}</p>
-        ${card.verified === false ? `<p class="flag">${u.unverified}</p>` : card.is_new ? `<p class="flag">${u.newPayee}</p>` : ""}
-        <dl class="facts"><dt>${u.area}</dt><dd>${esc(card.area)}</dd><dt>${u.bank}</dt><dd>${esc(card.reg)}</dd>
-          <dt>${u.upi}</dt><dd>${esc(card.upi)}</dd></dl>${yesNo()}`;
+      html = `${steps(2)}<h2 id="sheet-title">${u.confirm}</h2>
+        <div class="ticket">
+          <div class="payee">${avatar(card.name)}<div><p class="who">${esc(card.name)}</p><p class="sub">${esc(card.area)}</p></div></div>
+          <p class="big-amount"><span class="rs">₹</span>${money(card.amount)}</p>
+          <dl class="facts"><div><dt>${u.bank}</dt><dd>${card.verified === false ? esc(card.reg) :
+            `<span class="verified">${ICON.check}${esc(card.reg)}</span>`}</dd></div>
+            <div><dt>${u.upi}</dt><dd>${esc(card.upi)}</dd></div></dl>
+        </div>
+        ${card.verified === false ? `<p class="flag">${ICON.warn}${u.unverified}</p>` : card.is_new ? `<p class="flag">${ICON.warn}${u.newPayee}</p>` : ""}
+        ${yesNo()}`;
     } else if (t === "yesno") {
-      html = `<h2 id="sheet-title">${card.remove ? u.removeQ : card.warning ? u.check : u.mean}</h2>
-        <p class="who">${esc(card.text)}</p>
-        ${card.warning ? `<p class="flag">${u.more}</p>` : ""}${card.remove ? yesNo(u.yesRemove, u.no) : yesNo(u.yes, u.no)}`;
+      html = `${card.remove ? "" : steps(card.warning ? 2 : 1)}<h2 id="sheet-title">${card.remove ? u.removeQ : card.warning ? u.check : u.mean}</h2>
+        <div class="ticket"><p class="question">${esc(card.text)}</p></div>
+        ${card.warning ? `<p class="flag">${ICON.warn}${u.more}</p>` : ""}${card.remove ? yesNo(u.yesRemove, u.no) : yesNo(u.yes, u.no)}`;
     } else if (t === "choose") {
-      html = `<h2 id="sheet-title">${u.which}</h2>` + card.options.map((o) =>
-        `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><b>${esc(o.name)}</b>
-          <span>${esc(o.area)} · ${esc(o.last)}</span></button>`).join("") +
+      html = `${steps(1)}<h2 id="sheet-title">${u.which}</h2>` + card.options.map((o) =>
+        `<button class="option" data-choice="${o.index}"><span class="num">${o.index}</span><span><b>${esc(o.name)}</b>
+          <span class="sub">${esc(o.area)}, ${esc(o.last)}</span></span></button>`).join("") +
         `<div class="actions">${speakBtn()}<button class="btn btn-no" data-act="cancel">${u.cancel}</button></div>`;
     } else if (t === "pin" && card.mode === "balance") {
       html = keypadHtml(u.balTitle, u.balSub, card.error, u.checkBal);
     } else if (t === "pin") {
-      html = keypadHtml(u.pin, esc(u.amtTo(card.amount, card.reg)), card.error, esc(u.pay(card.amount)));
+      html = steps(3) + keypadHtml(u.pin, esc(u.amtTo(card.amount, card.reg)), card.error, esc(u.pay(card.amount)));
     } else if (t === "setup") {
       html = keypadHtml(u.setup, u.setupNote, last?.state === "setup" && /match|अलग/.test(last.reply || "") ? last.reply : "", u.next);
     } else if (t === "scan") {
@@ -372,11 +405,16 @@
           <button class="btn btn-no" data-act="cancel">${u.cancel}</button></div>`;
     } else if (t === "done" || t === "pending" || t === "reversed") {
       const pend = t === "pending", rev = t === "reversed";
-      html = `<div class="result"><div class="tick ${pend ? "pending" : rev ? "failed" : ""}" aria-hidden="true">${pend ? "…" : rev ? "↩" : "✓"}</div>
+      const mark = pend ? '<path d="M24 40h.01M40 40h.01M56 40h.01" style="stroke-width:9"/>' :
+        rev ? '<path d="M28 28l24 24M52 28L28 52"/>' : '<path d="M24 41l11 11 22-24"/>';
+      html = `${steps(4)}<div class="result"><svg class="seal ${pend ? "pending" : rev ? "failed" : ""}" viewBox="0 0 80 80" aria-hidden="true">
+          <circle cx="40" cy="40" r="38"/>${mark}</svg>
         <h2 id="sheet-title">${pend ? u.pending : rev ? u.reversed : u.paid}</h2>
-        <p class="big-amount">₹${esc(card.amount)}</p><p class="who">${esc(u.to(card.reg))}</p>
-        <p>${esc(u.ref(card.ref))}</p>${card.balance ? `<p>${esc(u.balance(card.balance))}</p>` : ""}
-        ${pend ? `<p class="flag">${u.again}</p>` : ""}</div>
+        <p class="big-amount"><span class="rs">₹</span>${money(card.amount)}</p>
+        <div class="ticket receipt"><div class="payee">${avatar(card.reg)}<p class="who">${esc(u.to(card.reg))}</p></div>
+          <dl class="facts"><div><dt>${u.refLabel}</dt><dd>${esc(card.ref)}</dd></div>
+          ${card.balance ? `<div><dt>${u.balLabel}</dt><dd>₹${money(card.balance)}</dd></div>` : ""}</dl></div>
+        ${pend ? `<p class="flag">${ICON.warn}${u.again}</p>` : ""}</div>
         <div class="actions">${card.save ? speakBtn() : ""}<button class="btn btn-plain" data-act="close">${u.done}</button></div>`;
       if (pend) pendingTimer = setTimeout(() => send({ type: "check_pending" }), 6000);
       else if (rev) cue.bad(); else cue.ok();
@@ -421,6 +459,9 @@
   });
   document.addEventListener("keydown", (e) => {
     const t = last?.card?.type;
+    if (e.code === "Space" && el.sheet.hidden && !e.repeat && !e.target.closest("input, select, textarea, button, summary, label")) {
+      e.preventDefault(); el.speak.click(); return;
+    }
     if (e.key === "Escape" && !el.sheet.hidden && !["done", "pending", "reversed", "setup"].includes(t)) send({ type: "cancel" });
   });
 
@@ -430,7 +471,8 @@
     const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `<button class="key" data-key="${d}">${d}</button>`).join("");
     const cancel = last?.card?.type === "pin" ? `<button class="btn btn-no" data-act="cancel">${u.cancel}</button>` : "";
     return `<h2 id="sheet-title">${title}</h2>
-      <p class="who" id="pin-sub">${sub}</p>
+      <p class="sub" id="pin-sub">${sub}</p>
+      <p class="lock-note">${ICON.lock}${u.lockNote}</p>
       <p class="flag" id="pin-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
       <div class="dots" id="dots" aria-hidden="true"></div>
       <div class="keypad" role="group" aria-label="${u.keypad}">${keys}
@@ -541,10 +583,24 @@
 
   // ---------- history and status ----------
   function renderHistory(rows) {
-    const label = { pending: " pending", reversed: " returned" };
-    el.history.innerHTML = rows.map((r) => `<li><span>${esc(r.name)}<small>${esc(r.area)} · ${esc(r.when)}</small></span>
-      <span class="amt ${r.status !== "success" ? "pending" : ""}">₹${esc(r.amount)}${label[r.status] || ""}</span></li>`).join("");
+    if (!rows.length) { el.history.innerHTML = '<li class="empty">Your payments will show here.</li>'; return; }
+    const badge = { pending: '<span class="badge">Pending</span>', reversed: '<span class="badge back">Returned</span>',
+      failed: '<span class="badge back">Failed</span>' };
+    el.history.innerHTML = rows.map((r) => `<li>${avatar(r.name)}<span class="who">${esc(r.name)}<small>${esc(r.area)}, ${esc(r.when)}</small></span>
+      <span class="amt">₹${money(r.amount)}${badge[r.status] || ""}</span></li>`).join("");
   }
+  // "Pay again": one tap starts the same voice flow as saying "pay <name>".
+  function renderQuick(list) {
+    $("quick-panel").hidden = !list.length;
+    const twin = (p) => list.filter((x) => x.name.toLowerCase() === p.name.toLowerCase()).length > 1;
+    $("quick").innerHTML = list.map((p) => `<button type="button" class="chip" data-pay="${esc(p.name)}"
+      aria-label="Pay ${esc(p.name)}, ${esc(p.area)}">${avatar(p.name)}<span>${esc(p.name)}${twin(p) ? `<small>${esc(p.area)}</small>` : ""}</span></button>`).join("");
+  }
+  $("quick").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pay]"); if (!b) return;
+    started = true; stopSpeaking(); el.heard.textContent = `Pay ${b.dataset.pay}`;
+    send({ type: "utterance", text: `pay ${b.dataset.pay}` });
+  });
   function showStt() {
     el.stt.textContent = useSarvam ? "Speech: Sarvam, told your payee names" :
       Recognition ? "Speech: the browser's recogniser (Sarvam key not set)" : "";
@@ -563,7 +619,7 @@
   if (synth) el.reply.setAttribute("aria-live", "off");
   post("/api/turn", { session, event: { type: "settings", network: "ok" } }).then((d) => {
     if (d && d.card?.type === "setup") { render(d); return; }   // first run: show the PIN set-up at once
-    if (d) { last = d; if (d.history) renderHistory(d.history); }
+    if (d) { last = d; if (d.history) renderHistory(d.history); if (d.payees) renderQuick(d.payees); }
     el.reply.textContent = "Press Speak, then say who to pay and how much.";
   });
 })();

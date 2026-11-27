@@ -40,7 +40,7 @@ sessions = Sessions()
 
 
 def reply(session: Session, out: dict, **extra) -> JSONResponse:
-    return JSONResponse({**out, **extra, "session": session.id, "history": session.history(),
+    return JSONResponse({**out, **extra, "session": session.id, "history": session.history(), "payees": session.quick_payees(),
                          "hints": session.hints()})
 
 

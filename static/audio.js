@@ -32,7 +32,7 @@
   // record({onSpeech}) -> {done: Promise<{wav: Blob|null, spoke: bool}>, stop()}
   // Rejects with the getUserMedia error (e.g. NotAllowedError) if the mic is blocked, or with
   // {name: "NoAudio"} if the browser never delivers sound (a suspended audio engine on some phones).
-  function record({ onSpeech } = {}) {
+  function record({ onSpeech, onLevel } = {}) {
     let stopFn = () => {};
     const done = (async () => {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -44,7 +44,7 @@
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const chunks = [];
       const t0 = performance.now();
-      let spoke = false, lastLoud = t0, noise = 0.004, finished = false, frames = 0, peak = 0, quiet = 1;
+      let spoke = false, lastLoud = t0, noise = 0.004, finished = false, frames = 0, peak = 0, quiet = 1, run = 0;
       return await new Promise((resolve, reject) => {
         let watchdog = null, noAudio = null;
         const finish = (err) => {
@@ -70,7 +70,9 @@
           if (now - t0 > 300) { peak = Math.max(peak, rms); quiet = Math.min(quiet, rms); }   // skip the mic-open click
           if (!spoke) noise = noise * 0.9 + Math.min(rms, 0.02) * 0.1;   // learn the room's noise floor
           const loud = rms > Math.max(0.012, noise * 3);
-          if (loud) { lastLoud = now; if (!spoke) { spoke = true; onSpeech && onSpeech(); } }
+          run = loud ? run + 1 : 0;      // speech needs two loud frames in a row: one click or blip is not speech
+          if (onLevel) { try { onLevel(rms); } catch { /* drawing must never stop recording */ } }
+          if (loud && (spoke || run >= 2)) { lastLoud = now; if (!spoke) { spoke = true; onSpeech && onSpeech(); } }
           if ((spoke && now - lastLoud > QUIET_MS) || (!spoke && now - t0 > NO_SPEECH_MS) || now - t0 > MAX_MS) finish();
         };
         src.connect(proc); proc.connect(ctx.destination);

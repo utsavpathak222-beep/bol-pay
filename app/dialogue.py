@@ -803,6 +803,15 @@ class Session:
                         "when": t["ts"].strftime("%d %b, %H:%M"), "status": t["status"]})
         return out
 
+    def quick_payees(self, limit: int = 6) -> list[dict]:
+        """Saved payees for the "Pay again" shortcuts: most recently paid first, then the rest in list order."""
+        last: dict = {}
+        for t in self.txns:
+            if t["payee_id"] and (t["payee_id"] not in last or t["ts"] > last[t["payee_id"]]):
+                last[t["payee_id"]] = t["ts"]
+        order = sorted(self.payees, key=lambda p: (p["id"] not in last, -last[p["id"]].timestamp() if p["id"] in last else 0))
+        return [{"name": p["name"], "area": p["area"]} for p in order[:limit]]
+
     def hints(self) -> list[str]:
         """Payee names and nicknames, for the browser recogniser's word hints."""
         out: list[str] = []

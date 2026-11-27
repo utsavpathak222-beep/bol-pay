@@ -223,3 +223,13 @@ def test_usual_amount_is_the_median_and_ji_stays_english():
     assert s.state == "unusual" and "about 245 rupees" in r["reply"]
     assert parse("Pay Sharma ji 100").lang == "en" and parse("Sharma ji ko 100 bhejo").lang == "hi"
     assert parse("Gupta ji 60").lang == "hi"
+
+
+def test_pay_again_shortcuts_put_the_latest_payee_first():
+    s = Session()
+    say(s, "pay anil kumar 200"); say(s, "yes"); s.submit_pin("1234")
+    q = s.quick_payees()
+    assert 1 <= len(q) <= 6 and q[0]["name"] == "Anil Kumar" and set(q[0]) == {"name", "area"}
+    sid = uuid.uuid4().hex
+    r = client.post("/api/turn", json={"session": sid, "event": {"type": "start"}}).json()
+    assert isinstance(r["payees"], list)
