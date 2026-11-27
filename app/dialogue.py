@@ -29,6 +29,8 @@ from .replies import amount_fields, fmt_amount, last_paid_text, say, when_text
 UPI_LIMIT = 100000
 SAY_CHOICES = {"en": ["one", "one or two", "one, two or three"], "hi": ["एक", "एक या दो", "एक, दो या तीन"]}
 NETWORK = {"ok", "drop_success", "drop_reversal"}
+COMMANDS = {"balance", "recent", "last_payment", "help", "scan", "add_payee", "remove_payee", "reference",
+            "complaint", "spend_today", "month_paid", "slower", "faster"}
 PIN_TTL = 180          # seconds a PIN screen stays open, as UPI apps time out
 WAITING = {"choose", "did_you_mean", "unusual", "confirm", "await_pin", "await_balance_pin", "confirm_remove"}
 REMOVE_WORDS = {"remove", "delete", "hatao", "hata", "हटाओ", "हटा", "हटाइए", "payee", "from", "list", "saved",
@@ -183,6 +185,8 @@ class Session:
             self._reset()
             return self._out("cancelled", listen=False)
 
+        if self.state in ("await_payee", "await_amount") and intents & COMMANDS:
+            self._reset()          # "pay..." then "what is my balance": answer the new question
         handler = getattr(self, f"_in_{self.state}")
         return handler(p, intents)
 
@@ -346,6 +350,11 @@ class Session:
         return self._save_named(p, intents)
 
     def _in_offer_save(self, p, intents) -> dict:
+        # The offer is optional: a new request ("kitna paisa hai", "pay Raju 90") skips it instead of
+        # being saved as the name.
+        if intents & COMMANDS or p.amount is not None or p.vpa or p.mobile:
+            self._reset()
+            return self._in_ready(p, intents)
         return self._save_named(p, intents)
 
     # ---------- steps ----------

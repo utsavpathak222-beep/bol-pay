@@ -99,7 +99,7 @@ uv sync
 uv run pytest
 ```
 
-97 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
+98 tests cover amounts in three scripts, intents, cross-script payee matching, the full conversation,
 the test bank (every failure code, limits, PIN lock, timeout and reversal) and the API, including "starts with
 no keys" and Sarvam failing.
 

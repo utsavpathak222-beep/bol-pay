@@ -241,3 +241,12 @@ def test_setup_needed_before_paying():
     assert s.state == "setup"
     r = s.setup("2468", "2468")
     assert s.state == "ready" and "25000" in r["reply"]
+
+
+def test_a_new_request_skips_the_save_offer():
+    s = Session()
+    say(s, "pay 98765 43210 300")
+    say(s, "yes")
+    assert s.submit_pin("1234")["card"].get("save")
+    r = say(s, "kitna paisa hai")
+    assert r["card"] == {"type": "pin", "mode": "balance"} and not [x for x in s.payees if x["name"] == "Kitna"]
